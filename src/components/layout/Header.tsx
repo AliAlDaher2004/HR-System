@@ -1,51 +1,35 @@
 'use client';
-
-import React from 'react';
+import { useTransition } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { UserSession } from '@/lib/auth/rbac';
-import { Badge } from '@/components/ui';
-import { Bell, ShieldCheck, LogOut } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { Menu, LogOut, RefreshCw, Printer, ChevronLeft } from 'lucide-react';
 
-export function Header({ user }: { user: UserSession }) {
-  const router = useRouter();
+const pageTitles: Record<string, string> = { '/': 'نظرة عامة', '/attendance': 'الحضور والدوام', '/employees': 'الموظفون',
+  '/leave': 'الإجازات والأرصدة', '/payroll': 'مسيرات الرواتب', '/loans': 'السلف والأقساط', '/reports': 'التقارير',
+  '/warnings': 'الإنذارات والمخالفات', '/audit': 'سجل العمليات', '/users': 'المستخدمون', '/settings': 'إعدادات الشركة', '/documents': 'الوثائق' };
+const roleLabels: Record<string, string> = { ADMIN: 'مدير النظام', HR: 'الموارد البشرية', ACCOUNTANT: 'محاسب', SUPERVISOR: 'مشرف' };
 
-  const roleLabels: Record<string, { label: string; variant: 'active' | 'approved' | 'pending' | 'draft' }> = {
-    ADMIN: { label: 'إدارة', variant: 'active' },
-    HR: { label: 'موارد بشرية', variant: 'approved' },
-    ACCOUNTANT: { label: 'محاسب', variant: 'pending' },
-    SUPERVISOR: { label: 'مشرف', variant: 'draft' },
-  };
-
-  const roleMeta = roleLabels[user.role] || { label: user.role, variant: 'default' };
-
-  async function handleLogout() {
-    // Clear session cookies and redirect to login
+export function Header({ user, onMenuToggle, menuOpen }: { user: UserSession; onMenuToggle?: () => void; menuOpen?: boolean }) {
+  const router = useRouter(), pathname = usePathname();
+  const [refreshing, startRefresh] = useTransition();
+  const title = pageTitles['/' + pathname.split('/')[1]] || pageTitles[pathname] || 'مساحة العمل';
+  function logout() {
     document.cookie = 'hr_dev_session_user=; path=/; expires=Thu, 01 Jan 1970 00:00:01 GMT;';
-    router.push('/login');
-    router.refresh();
+    router.push('/login'); router.refresh();
   }
-
-  return (
-    <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-20">
-      <div className="flex items-center space-x-3 space-x-reverse">
-        <h2 className="text-lg font-bold text-[#15324F]">نظام إدارة الموارد البشرية والرواتب</h2>
-      </div>
-
-      <div className="flex items-center space-x-4 space-x-reverse">
-        <div className="flex items-center space-x-2 space-x-reverse bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
-          <ShieldCheck className="w-4 h-4 text-[#2169A6]" />
-          <span className="text-sm font-medium text-slate-700">{user.fullName}</span>
-          <Badge variant={roleMeta.variant}>{roleMeta.label}</Badge>
-        </div>
-
-        <button
-          onClick={handleLogout}
-          title="تسجيل الخروج"
-          className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-        >
-          <LogOut className="w-5 h-5" />
-        </button>
-      </div>
-    </header>
-  );
+  return <header className="sticky top-0 z-20 flex h-[76px] items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-4 sm:px-6 xl:px-8 no-print">
+    <div className="flex min-w-0 items-center gap-3">
+      <button type="button" aria-label="فتح قائمة التنقل" aria-expanded={menuOpen} onClick={onMenuToggle} className="p-2 text-slate-600 lg:hidden"><Menu size={21} /></button>
+      <span className="hidden text-xs text-slate-400 sm:block">مساحة العمل</span><ChevronLeft size={14} className="hidden text-slate-300 sm:block" />
+      <h2 className="truncate text-sm font-semibold text-slate-800">{title}</h2>
+    </div>
+    <div className="flex items-center gap-1 sm:gap-3">
+      <button type="button" aria-label="تحديث البيانات" title="تحديث البيانات" disabled={refreshing} onClick={() => startRefresh(() => router.refresh())} className="rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-blue-700 disabled:opacity-40"><RefreshCw size={17} className={refreshing ? 'animate-spin' : ''} /></button>
+      <button type="button" aria-label="طباعة الشاشة" title="طباعة الشاشة" onClick={() => window.print()} className="hidden rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-blue-700 sm:block"><Printer size={17} /></button>
+      <div className="mx-1 h-7 w-px bg-slate-100" />
+      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-sm font-bold text-[#2169A6]">{user.fullName.trim()[0]}</span>
+      <div className="hidden min-w-0 sm:block"><p className="max-w-40 truncate text-xs font-semibold text-slate-800">{user.fullName}</p><p className="text-[11px] text-slate-400">{roleLabels[user.role]}</p></div>
+      <button type="button" aria-label="تسجيل الخروج" title="تسجيل الخروج" onClick={logout} className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600"><LogOut size={17} /></button>
+    </div>
+  </header>;
 }

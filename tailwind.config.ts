@@ -32,7 +32,7 @@ const config: Config = {
         }
       },
       fontFamily: {
-        sans: ["var(--font-sans)", "system-ui", "Segoe UI", "Tahoma", "Arial", "sans-serif"],
+        sans: ["Segoe UI", "Tahoma", "Arial", "sans-serif"],
       },
     },
   },

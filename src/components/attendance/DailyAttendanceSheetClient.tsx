@@ -1,72 +1,36 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui';
+import { ActionMenu } from '@/components/ui/ActionMenu';
+import type { EmployeeAttendanceRow } from '@/lib/types/attendance';
+import { CalendarDays, ChevronRight, ChevronLeft, Search, Printer, Check, LockKeyhole } from 'lucide-react';
 import { formatDurationArabic, calculateEarlyDepartureMinutes, calculateLateMinutes } from '@/lib/utils/time';
-import { getEmployeeShift, getEmployeeShiftCode } from '@/lib/utils/shift';
-
-interface EmployeeAttendanceRow {
-  employee: {
-    id: string;
-    employeeNo: string;
-    name: string;
-    department: string;
-    employmentType: 'PERMANENT' | 'PROBATIONARY' | 'DAILY_WORKER';
-    workStartTime: string | null;
-    workEndTime: string | null;
-  };
-  attendance: {
-    id: string;
-    workDate: string;
-    clockIn: string | null;
-    clockOut: string | null;
-    attendanceType: string;
-    lateMinutes: number;
-    workedMinutes: number;
-    earlyDeparture: boolean;
-    earlyDepartureMinutes: number;
-    departureReason: string | null;
-    approvedOtHours?: string | number | null;
-    penaltyAmount?: string | number | null;
-    penaltyReason?: string | null;
-    deliveryAllowance?: string | number | null;
-    deliveryReason?: string | null;
-    status: string;
-  } | null;
-  scheduledIn: string;
-  scheduledOut: string;
-  breakMinutes: number;
-  isMarked: boolean;
-  status: string;
-  attendanceType: string | null;
-  lateMinutes: number;
-  workedMinutes: number;
-  earlyDeparture: boolean;
-  earlyDepartureMinutes: number;
-  isLocked?: boolean;
-}
+import { getEmployeeShiftCode } from '@/lib/utils/shift';
 
 interface DailyAttendanceSheetClientProps {
   initialDate: string;
   rows: EmployeeAttendanceRow[];
   departments: string[];
-  markPresentAction: (employeeId: string, date: string, arrivalTime?: string) => Promise<void>;
+  markPresentAction: (employeeId: string, date: string, arrivalTime?: string) => Promise<EmployeeAttendanceRow | null>;
   markAbsentAction: (
     employeeId: string,
     date: string,
     absenceType: 'EXCUSED_ABSENCE' | 'UNEXCUSED_ABSENCE' | 'ABSENT',
     reason?: string
-  ) => Promise<void>;
-  recordEarlyDepartureAction: (attendanceId: string, clockOutTime: string, reason: string) => Promise<void>;
-  updateOvertimeAction?: (employeeId: string, date: string, otHours: number) => Promise<void>;
-  recordPenaltyAction?: (employeeId: string, date: string, amount: number, reason: string) => Promise<void>;
-  recordDeliveryAllowanceAction?: (employeeId: string, date: string, amount: number, reason: string) => Promise<void>;
+  ) => Promise<EmployeeAttendanceRow | null>;
+  recordEarlyDepartureAction: (attendanceId: string, clockOutTime: string, reason: string) => Promise<EmployeeAttendanceRow | null>;
+  updateOvertimeAction?: (employeeId: string, date: string, otHours: number) => Promise<EmployeeAttendanceRow | null>;
+  recordPenaltyAction?: (employeeId: string, date: string, amount: number, reason: string) => Promise<EmployeeAttendanceRow | null>;
+  recordDeliveryAllowanceAction?: (employeeId: string, date: string, amount: number, reason: string) => Promise<EmployeeAttendanceRow | null>;
   bulkMarkPresentAction?: (date: string, onlyUnmarked: boolean) => Promise<{ markedCount: number; skippedCount: number; total: number }>;
   approveAllDailyAction?: (date: string) => Promise<{ approvedCount: number }>;
   canApprove?: boolean;
+  markLeaveAction?: (employeeId: string, date: string, type: 'ANNUAL' | 'SICK') => Promise<{ paidDays: number; unpaidDays: number; remainingDays: number; row: EmployeeAttendanceRow | null }>;
+  cancelLeaveAction?: (leaveId: string, employeeId: string, date: string) => Promise<EmployeeAttendanceRow | null>;
 }
 
 export function DailyAttendanceSheetClient({
@@ -82,9 +46,13 @@ export function DailyAttendanceSheetClient({
   bulkMarkPresentAction,
   approveAllDailyAction,
   canApprove = false,
+  markLeaveAction,
+  cancelLeaveAction,
 }: DailyAttendanceSheetClientProps) {
   const router = useRouter();
   const [selectedDate, setSelectedDate] = useState(initialDate);
+  const activeDate = useRef(initialDate);
+  const [isNavigating, startNavigation] = useTransition();
   const [filterDept, setFilterDept] = useState('');
   const [filterShift, setFilterShift] = useState<'ALL' | 'MORNING' | 'EVENING'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -99,8 +67,8 @@ export function DailyAttendanceSheetClient({
   const [displayRows, setDisplayRows] = useState(rows);
 
   React.useEffect(() => {
-    setDisplayRows(rows);
-  }, [rows]);
+    setDisplayRows(rows); setSelectedDate(initialDate); activeDate.current = initialDate;
+  }, [rows, initialDate]);
 
   // Modal States
   const [lateModal, setLateModal] = useState<{
@@ -188,8 +156,56 @@ export function DailyAttendanceSheetClient({
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   function handleDateChange(newDate: string) {
-    setSelectedDate(newDate);
-    router.push(`/attendance?date=${newDate}`);
+    if (!newDate) return;
+    activeDate.current = newDate; setSelectedDate(newDate);
+    startNavigation(() => router.push(`/attendance?date=${newDate}`));
+  }
+
+  function applyRow(row: EmployeeAttendanceRow | null, date: string) {
+    if (!row || activeDate.current !== date) return;
+    setDisplayRows(current => current.map(existing => existing.employee.id === row.employee.id ? row : existing));
+  }
+  function restoreRow(previous: EmployeeAttendanceRow[], employeeId: string, date: string) {
+    if (activeDate.current !== date) return;
+    const original = previous.find(row => row.employee.id === employeeId);
+    if (original) setDisplayRows(current => current.map(row => row.employee.id === employeeId ? original : row));
+  }
+  function openLate(row: EmployeeAttendanceRow) {
+    const [hour, minute] = row.scheduledIn.split(':').map(Number);
+    const later = (hour * 60 + minute + 15) % 1440;
+    setLateModal({ open: true, employeeId: row.employee.id, employeeName: row.employee.name,
+      scheduledIn: row.scheduledIn.slice(0, 5), arrivalTime: `${String(Math.floor(later / 60)).padStart(2, '0')}:${String(later % 60).padStart(2, '0')}` });
+  }
+  function openDeparture(row: EmployeeAttendanceRow) {
+    if (!row.attendance) return;
+    let time = getEmployeeShiftCode(row.scheduledIn) === 'EVENING' ? '20:00' : '14:30';
+    if (row.earlyDeparture && row.attendance.clockOut) {
+      const date = new Date(row.attendance.clockOut);
+      time = `${String(date.getUTCHours()).padStart(2, '0')}:${String(date.getUTCMinutes()).padStart(2, '0')}`;
+    }
+    setEarlyDepartureModal({ open: true, attendanceId: row.attendance.id, employeeName: row.employee.name,
+      scheduledOut: row.scheduledOut.slice(0, 5), departureTime: time, reason: row.attendance.departureReason || 'شخصي' });
+  }
+
+  async function onMarkLeave(employeeId: string, type: 'ANNUAL' | 'SICK') {
+    if (!markLeaveAction) return;
+    setFeedback(null); setPendingEmpIds(current => new Set(current).add(employeeId));
+    try {
+      const result = await markLeaveAction(employeeId, selectedDate, type);
+      setFeedback({ type: 'success', message: `تم تسجيل ${type === 'SICK' ? 'إجازة مرضية' : 'إجازة سنوية'}: ${result.paidDays} يوم مدفوع${result.unpaidDays ? ` و${result.unpaidDays} يوم بدون أجر` : ' دون خصم مالي للغياب'}. الرصيد المتبقي: ${result.remainingDays} يوم.` });
+      applyRow(result.row, selectedDate);
+    } catch (error: any) { setFeedback({ type: 'error', message: error.message || 'تعذر تسجيل الإجازة.' }); }
+    finally { setPendingEmpIds(current => { const next = new Set(current); next.delete(employeeId); return next; }); }
+  }
+
+  async function onCancelLeave(employeeId: string, leaveId: string) {
+    if (!cancelLeaveAction) return;
+    setFeedback(null); setPendingEmpIds(current => new Set(current).add(employeeId));
+    try {
+      applyRow(await cancelLeaveAction(leaveId, employeeId, selectedDate), selectedDate);
+      setFeedback({ type: 'success', message: 'تم إلغاء طلب الإجازة وإعادة الرصيد. يمكنك الآن تسجيل الحضور أو الغياب من جديد.' });
+    } catch (error: any) { setFeedback({ type: 'error', message: error.message || 'تعذر إلغاء الإجازة.' }); }
+    finally { setPendingEmpIds(current => { const next = new Set(current); next.delete(employeeId); return next; }); }
   }
 
   function handlePrevDay() {
@@ -207,7 +223,7 @@ export function DailyAttendanceSheetClient({
   }
 
   function handleToday() {
-    const today = new Date().toISOString().split('T')[0];
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Amman', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
     handleDateChange(today);
   }
 
@@ -230,9 +246,9 @@ export function DailyAttendanceSheetClient({
 
     setPendingEmpIds((prevSet) => new Set(prevSet).add(empId));
     try {
-      await markPresentAction(empId, selectedDate);
+      applyRow(await markPresentAction(empId, selectedDate), selectedDate);
     } catch (err: any) {
-      setDisplayRows(prev);
+      restoreRow(prev, empId, selectedDate);
       setFeedback({ type: 'error', message: err.message || 'حدث خطأ أثناء تسجيل الحضور' });
     } finally {
       setPendingEmpIds((prevSet) => {
@@ -267,10 +283,10 @@ export function DailyAttendanceSheetClient({
     setIsModalPending(true);
     setPendingEmpIds((prevSet) => new Set(prevSet).add(empId));
     try {
-      await markPresentAction(empId, selectedDate, lateModal.arrivalTime);
+      applyRow(await markPresentAction(empId, selectedDate, lateModal.arrivalTime), selectedDate);
       setFeedback({ type: 'success', message: 'تم تسجيل التأخير بدقة واحتساب الدقائق بنجاح' });
     } catch (err: any) {
-      setDisplayRows(prev);
+      restoreRow(prev, empId, selectedDate);
       setFeedback({ type: 'error', message: err.message || 'حدث خطأ أثناء تسجيل التأخير' });
     } finally {
       setIsModalPending(false);
@@ -302,10 +318,10 @@ export function DailyAttendanceSheetClient({
 
     setPendingEmpIds((prevSet) => new Set(prevSet).add(empId));
     try {
-      await markAbsentAction(empId, selectedDate, 'UNEXCUSED_ABSENCE');
+      applyRow(await markAbsentAction(empId, selectedDate, 'UNEXCUSED_ABSENCE'), selectedDate);
       setFeedback({ type: 'success', message: 'تم تسجيل غياب بدون عذر وتطبيق عقوبة خصم يومين بنجاح' });
     } catch (err: any) {
-      setDisplayRows(prev);
+      restoreRow(prev, empId, selectedDate);
       setFeedback({ type: 'error', message: err.message || 'حدث خطأ أثناء تسجيل الغياب' });
     } finally {
       setPendingEmpIds((prevSet) => {
@@ -339,10 +355,10 @@ export function DailyAttendanceSheetClient({
     setIsModalPending(true);
     setPendingEmpIds((prevSet) => new Set(prevSet).add(empId));
     try {
-      await markAbsentAction(empId, selectedDate, 'EXCUSED_ABSENCE', excusedModal.reason);
+      applyRow(await markAbsentAction(empId, selectedDate, 'EXCUSED_ABSENCE', excusedModal.reason), selectedDate);
       setFeedback({ type: 'success', message: 'تم تسجيل غياب بعذر واحتساب خصم يوم واحد بنجاح' });
     } catch (err: any) {
-      setDisplayRows(prev);
+      restoreRow(prev, empId, selectedDate);
       setFeedback({ type: 'error', message: err.message || 'حدث خطأ أثناء تسجيل الغياب' });
     } finally {
       setIsModalPending(false);
@@ -357,6 +373,9 @@ export function DailyAttendanceSheetClient({
   async function onConfirmEarlyDeparture() {
     setFeedback(null);
     const prev = displayRows;
+    const empId = prev.find(row => row.attendance?.id === earlyDepartureModal.attendanceId)?.employee.id;
+    if (!empId) return;
+    setPendingEmpIds(current => new Set(current).add(empId));
     const diff = calculateEarlyDepartureMinutes(
       earlyDepartureModal.scheduledOut,
       earlyDepartureModal.departureTime
@@ -378,17 +397,18 @@ export function DailyAttendanceSheetClient({
 
     setIsModalPending(true);
     try {
-      await recordEarlyDepartureAction(
+      applyRow(await recordEarlyDepartureAction(
         earlyDepartureModal.attendanceId,
         earlyDepartureModal.departureTime,
         earlyDepartureModal.reason
-      );
+      ), selectedDate);
       setFeedback({ type: 'success', message: 'تم تسجيل المغادرة المبكرة واحتساب الخصم الدقيق بنجاح' });
     } catch (err: any) {
-      setDisplayRows(prev);
+      restoreRow(prev, empId, selectedDate);
       setFeedback({ type: 'error', message: err.message || 'حدث خطأ أثناء تسجيل المغادرة' });
     } finally {
       setIsModalPending(false);
+      setPendingEmpIds(current => { const next = new Set(current); next.delete(empId); return next; });
     }
   }
 
@@ -415,10 +435,10 @@ export function DailyAttendanceSheetClient({
     setIsModalPending(true);
     setPendingEmpIds((prevSet) => new Set(prevSet).add(empId));
     try {
-      await updateOvertimeAction(empId, selectedDate, Number(otModal.otHours) || 0);
+      applyRow(await updateOvertimeAction(empId, selectedDate, Number(otModal.otHours) || 0), selectedDate);
       setFeedback({ type: 'success', message: `تم اعتمد ${otModal.otHours} ساعة عمل إضافي للموظف بنجاح` });
     } catch (err: any) {
-      setDisplayRows(prev);
+      restoreRow(prev, empId, selectedDate);
       setFeedback({ type: 'error', message: err.message || 'حدث خطأ أثناء تسجيل العمل الإضافي' });
     } finally {
       setIsModalPending(false);
@@ -457,12 +477,12 @@ export function DailyAttendanceSheetClient({
     setIsModalPending(true);
     setPendingEmpIds((prevSet) => new Set(prevSet).add(empId));
     try {
-      await recordPenaltyAction(
+      applyRow(await recordPenaltyAction(
         empId,
         selectedDate,
         Number(penaltyModal.amount) || 0,
         penaltyModal.reason
-      );
+      ), selectedDate);
       setFeedback({
         type: 'success',
         message: penaltyModal.amount > 0
@@ -470,7 +490,7 @@ export function DailyAttendanceSheetClient({
           : '✓ تم إلغاء/تصفير عقوبة المخالفة للموظف',
       });
     } catch (err: any) {
-      setDisplayRows(prev);
+      restoreRow(prev, empId, selectedDate);
       setFeedback({ type: 'error', message: err.message || 'حدث خطأ أثناء تسجيل المخالفة' });
     } finally {
       setIsModalPending(false);
@@ -509,12 +529,12 @@ export function DailyAttendanceSheetClient({
     setIsModalPending(true);
     setPendingEmpIds((prevSet) => new Set(prevSet).add(empId));
     try {
-      await recordDeliveryAllowanceAction(
+      applyRow(await recordDeliveryAllowanceAction(
         empId,
         selectedDate,
         Number(deliveryModal.amount) || 0,
         deliveryModal.reason
-      );
+      ), selectedDate);
       setFeedback({
         type: 'success',
         message: deliveryModal.amount > 0
@@ -522,7 +542,7 @@ export function DailyAttendanceSheetClient({
           : '✓ تم إلغاء/تصفير بدل التوصيل للموظف',
       });
     } catch (err: any) {
-      setDisplayRows(prev);
+      restoreRow(prev, empId, selectedDate);
       setFeedback({ type: 'error', message: err.message || 'حدث خطأ أثناء تسجيل بدل التوصيل' });
     } finally {
       setIsModalPending(false);
@@ -531,30 +551,6 @@ export function DailyAttendanceSheetClient({
         nextSet.delete(empId);
         return nextSet;
       });
-    }
-  }
-
-  async function onSaveAndTransferDailySheet() {
-    setFeedback(null);
-    setIsSavingAll(true);
-    try {
-      let additionalMarked = 0;
-      if (bulkMarkPresentAction && unmarkedCount > 0 && !isFriday) {
-        const res = await bulkMarkPresentAction(selectedDate, true);
-        additionalMarked = res.markedCount;
-      }
-      setFeedback({
-        type: 'success',
-        message: isFriday
-          ? `✓ تم بنجاح حفظ وترحيل سجل يوم الجمعة (${selectedDate}). يوم الجمعة عطلة أسبوعية رسمية مشمولة بالراتب، وتم حفظ ساعات العمل الإضافي للموظفين الذين حضروا.`
-          : `✓ تم بنجاح حفظ وترحيل سجل الحضور اليومي لتاريخ (${selectedDate}) ونقل البيانات إلى سجل الحضور الدائم والأرشيف.${
-              additionalMarked > 0 ? ` (تم تسجيل وترحيل ${additionalMarked} موظفاً إضافياً كحاضرين بالموعد).` : ''
-            }`,
-      });
-    } catch (err: any) {
-      setFeedback({ type: 'error', message: err.message || 'حدث خطأ أثناء حفظ وترحيل سجل الحضور' });
-    } finally {
-      setIsSavingAll(false);
     }
   }
 
@@ -630,6 +626,9 @@ export function DailyAttendanceSheetClient({
   const presentCount = filteredRows.filter((r) => r.attendanceType === 'PRESENT' && r.lateMinutes === 0).length;
   const lateCount = filteredRows.filter((r) => r.attendanceType === 'PRESENT' && r.lateMinutes > 0).length;
   const excusedCount = filteredRows.filter((r) => r.attendanceType === 'EXCUSED_ABSENCE').length;
+  const sickCount = filteredRows.filter(r => r.leaveType === 'SICK' && ['PAID_LEAVE', 'UNPAID_LEAVE'].includes(r.attendanceType || '')).length;
+  const annualCount = filteredRows.filter(r => r.leaveType === 'ANNUAL' && ['PAID_LEAVE', 'UNPAID_LEAVE'].includes(r.attendanceType || '')).length;
+  const leaveCount = filteredRows.filter(r => ['PAID_LEAVE', 'UNPAID_LEAVE'].includes(r.attendanceType || '')).length;
   const unexcusedCount = filteredRows.filter((r) => r.attendanceType === 'UNEXCUSED_ABSENCE' || r.attendanceType === 'ABSENT').length;
   const earlyDepartureCount = filteredRows.filter((r) => r.earlyDeparture).length;
   const unmarkedCount = filteredRows.filter((r) => !r.isMarked).length;
@@ -639,651 +638,96 @@ export function DailyAttendanceSheetClient({
   const deliveryTotal = filteredRows.reduce((acc, r) => acc + (Number(r.attendance?.deliveryAllowance) || 0), 0);
 
   return (
-    <div className="space-y-3">
-      {/* Feedback banner */}
-      {feedback && (
-        <div
-          className={`p-2 text-xs font-semibold win-raised flex items-center justify-between ${
-            feedback.type === 'success' ? 'bg-emerald-100 text-emerald-900 border-emerald-500' : 'bg-rose-100 text-rose-900 border-rose-500'
-          }`}
-        >
-          <span>{feedback.message}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="win-btn text-[10px] px-1 py-0.5"
-          >
-            إغلاق ×
-          </button>
-        </div>
-      )}
-
-      {/* Friday Official Holiday Notice Banner */}
-      {isFriday && (
-        <div className="win-raised p-2.5 bg-blue-50 border-2 border-blue-500 text-blue-950 flex items-start gap-2.5 text-xs shadow-sm">
-          <span className="text-xl">🕌</span>
-          <div className="space-y-0.5">
-            <div className="font-bold flex items-center gap-1.5 text-xs">
-              <span className="text-blue-900 font-extrabold">يوم الجمعة — عطلة أسبوعية رسمية مدفوعة الأجر بالكامل</span>
-              <span className="bg-blue-600 text-white text-[10px] px-2 py-0.5 rounded font-bold">عطلة رسمية</span>
-            </div>
-            <p className="text-[11px] text-blue-900 leading-relaxed">
-              • يوم الجمعة مشمول تلقائياً ضمن الراتب الأساسي الشهري، وعدم تسجيل الحضور لا يُعد غياباً ولا يترتب عليه أي خصم.<br />
-              • في حال تكليف أي عامل بالدوام في هذا اليوم، يتم تسجيل ساعات العمل كعمل إضافي عبر زر (<strong>⚡ +إضافي</strong>)، وتُحسب الساعة بساعتي عمل عادية ديناميكياً من الراتب الأساسي للعامل.
-            </p>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div><h1 className="page-heading">الحضور والدوام</h1><p className="page-description">سجل حضور الموظفين والإجازات، وتابع حالة كل يوم من مكان واحد.</p></div>
+        <Link href={`/attendance/print?date=${selectedDate}`} prefetch={false} className="win-btn"><Printer size={16} />طباعة السجل</Link>
+      </div>
+      {feedback && <div role={feedback.type === 'error' ? 'alert' : 'status'} className={`flex items-center justify-between gap-3 rounded-xl border p-3 text-sm ${feedback.type === 'success' ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-rose-100 bg-rose-50 text-rose-800'}`}>
+        <span>{feedback.message}</span><button type="button" onClick={() => setFeedback(null)} aria-label="إغلاق التنبيه" className="px-2 text-lg">×</button>
+      </div>}
+      <div className="grid grid-cols-3 gap-3 xl:grid-cols-6">
+        {[
+          { label: 'إجمالي الموظفين', value: totalCount, color: 'text-slate-800' },
+          { label: 'حاضر', value: presentCount, color: 'text-emerald-600' },
+          { label: 'متأخر', value: lateCount, color: 'text-amber-600' },
+          { label: 'غياب', value: excusedCount + unexcusedCount, color: 'text-rose-600' },
+          { label: 'إجازة', value: leaveCount, color: 'text-violet-600' },
+          { label: 'غير مسجل', value: isFriday ? 0 : unmarkedCount, color: 'text-slate-400' },
+        ].map(item => <div key={item.label} className="surface-card px-4 py-4"><p className="text-xs text-slate-400">{item.label}</p><p className={`mt-2 text-2xl font-bold ${item.color}`}>{item.value}</p></div>)}
+      </div>
+      <section className="surface-card overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <CalendarDays size={18} className="ml-1 text-[#2169A6]" />
+            <label htmlFor="attendance-date" className="sr-only">تاريخ الحضور</label>
+            <input id="attendance-date" type="date" value={selectedDate} onChange={e => handleDateChange(e.target.value)} className="win-input w-40" disabled={isNavigating} />
+            <button type="button" aria-label="اليوم السابق" disabled={isNavigating} onClick={handlePrevDay} className="win-btn px-2"><ChevronRight size={16} /></button>
+            <button type="button" disabled={isNavigating} onClick={handleToday} className="win-btn">اليوم</button>
+            <button type="button" aria-label="اليوم التالي" disabled={isNavigating} onClick={handleNextDay} className="win-btn px-2"><ChevronLeft size={16} /></button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {bulkMarkPresentAction && unmarkedCount > 0 && !isFriday && <button type="button" disabled={isSavingAll || isNavigating || pendingEmpIds.size > 0} onClick={onBulkMarkRemainingPresent} className="win-btn text-xs">تسجيل المتبقين حضورًا ({unmarkedCount})</button>}
+            {canApprove && <button type="button" disabled={isSavingAll || isNavigating || pendingEmpIds.size > 0} onClick={onApproveAllDailyRecords} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#2169A6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#195687] disabled:opacity-40"><Check size={16} />{isSavingAll ? 'جارٍ الحفظ...' : 'اعتماد سجلات اليوم'}</button>}
           </div>
         </div>
-      )}
-
-      {/* Control Bar: Date Selector, Navigation, and Filters */}
-      <div className="win-raised p-2 flex flex-wrap items-center justify-between gap-2 bg-[#ECE9D8]">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <label className="text-xs font-bold text-black flex items-center gap-1">
-            <span>📅</span>
-            <span>تاريخ الحضور:</span>
-          </label>
-          <input
-            type="date"
-            value={selectedDate}
-            onChange={(e) => handleDateChange(e.target.value)}
-            className="win-input text-xs py-1 px-2 font-mono font-bold"
-          />
-          <button
-            type="button"
-            onClick={handlePrevDay}
-            className="win-btn text-xs py-0.5 px-2"
-            title="اليوم السابق"
-          >
-            ◄ السابق
-          </button>
-          <button
-            type="button"
-            onClick={handleToday}
-            className="win-btn text-xs py-0.5 px-2 font-bold"
-            title="تاريخ اليوم"
-          >
-            اليوم
-          </button>
-          <button
-            type="button"
-            onClick={handleNextDay}
-            className="win-btn text-xs py-0.5 px-2"
-            title="اليوم التالي"
-          >
-            التالي ►
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Department Filter */}
-          <select
-            value={filterDept}
-            onChange={(e) => setFilterDept(e.target.value)}
-            className="win-input text-xs py-1 px-2"
-          >
-            <option value="">جميع الأقسام ({departments.length})</option>
-            {departments.map((dept) => (
-              <option key={dept} value={dept}>
-                {dept}
-              </option>
-            ))}
-          </select>
-
-          {/* Search box */}
-          <input
-            type="text"
-            placeholder="بحث بالاسم أو الرقم..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="win-input text-xs py-1 px-2 w-44"
-          />
-        </div>
-      </div>
-
-      {/* Shift Toggle Buttons: Morning vs Evening distinction */}
-      <div className="win-raised p-2 bg-[#F5F3EC] flex flex-wrap items-center justify-between gap-2 border border-[#808080]">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-bold text-black flex items-center gap-1">
-            <span>⏱️</span>
-            <span>تصفية الوردية:</span>
-          </span>
-          <div className="inline-flex rounded border border-[#808080] bg-[#D4D0C8] p-0.5 gap-1">
-            <button
-              type="button"
-              onClick={() => setFilterShift('ALL')}
-              className={`px-3 py-1 text-xs font-bold rounded flex items-center gap-1.5 transition-none ${
-                filterShift === 'ALL'
-                  ? 'bg-[#0A246A] text-white shadow-inner'
-                  : 'bg-[#ECE9D8] text-slate-800 hover:bg-[#F0EEE5]'
-              }`}
-            >
-              <span>🔘</span>
-              <span>جميع الورديات</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${filterShift === 'ALL' ? 'bg-blue-900 text-white' : 'bg-white text-slate-700 border'}`}>
-                {displayRows.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFilterShift('MORNING')}
-              className={`px-3 py-1 text-xs font-bold rounded flex items-center gap-1.5 transition-none ${
-                filterShift === 'MORNING'
-                  ? 'bg-amber-600 text-white shadow-inner'
-                  : 'bg-[#ECE9D8] text-amber-950 hover:bg-[#F0EEE5]'
-              }`}
-            >
-              <span>☀️</span>
-              <span>الوردية الصباحية</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${filterShift === 'MORNING' ? 'bg-amber-800 text-white' : 'bg-amber-100 text-amber-900 border border-amber-300'}`}>
-                {morningCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFilterShift('EVENING')}
-              className={`px-3 py-1 text-xs font-bold rounded flex items-center gap-1.5 transition-none ${
-                filterShift === 'EVENING'
-                  ? 'bg-indigo-700 text-white shadow-inner'
-                  : 'bg-[#ECE9D8] text-indigo-950 hover:bg-[#F0EEE5]'
-              }`}
-            >
-              <span>🌙</span>
-              <span>الوردية المسائية</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${filterShift === 'EVENING' ? 'bg-indigo-900 text-white' : 'bg-indigo-100 text-indigo-900 border border-indigo-300'}`}>
-                {eveningCount}
-              </span>
-            </button>
+        {isFriday && <p className="border-b border-blue-100 bg-blue-50 px-5 py-3 text-xs text-blue-800">الجمعة عطلة أسبوعية مدفوعة. سجّل العمل الإضافي لمن حضر فقط من قائمة «المزيد».</p>}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+          <div className="flex flex-wrap gap-3">
+            <div className="relative"><Search size={16} className="pointer-events-none absolute right-3 top-3 text-slate-400" /><input aria-label="البحث عن موظف" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="ابحث بالاسم أو الرقم الوظيفي" className="win-input w-64 pr-9" /></div>
+            <select aria-label="تصفية القسم" value={filterDept} onChange={e => setFilterDept(e.target.value)} className="win-input"><option value="">جميع الأقسام</option>{departments.map(department => <option key={department} value={department}>{department}</option>)}</select>
           </div>
+          <div className="inline-flex rounded-lg bg-slate-100 p-1 text-xs">{([
+            ['ALL', 'الجميع', displayRows.length], ['MORNING', 'صباحي', morningCount], ['EVENING', 'مسائي', eveningCount],
+          ] as const).map(([value, label, count]) => <button key={value} type="button" onClick={() => setFilterShift(value)} aria-pressed={filterShift === value} className={`rounded-md px-3 py-2 ${filterShift === value ? 'bg-white font-semibold text-[#2169A6] shadow-sm' : 'text-slate-500'}`}>{label}<span className="mr-2 text-[10px] opacity-60">{count}</span></button>)}</div>
         </div>
-      </div>
-
-      {/* Primary Action Bar: Save & Transfer to Permanent Record, Bulk Attendance, Print */}
-      <div className="win-raised p-2 bg-[#D4D0C8] flex flex-wrap items-center justify-between gap-2 border border-[#808080]">
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Primary Save Button */}
-          <button
-            type="button"
-            disabled={isSavingAll}
-            onClick={onSaveAndTransferDailySheet}
-            className="win-btn px-4 py-1.5 font-bold text-xs bg-[#0A246A] text-white flex items-center gap-1.5 shadow cursor-pointer disabled:opacity-60"
-            title="حفظ وترحيل سجل الحضور اليومي الحالي واعتماده في قاعدة البيانات والأرشيف الدائم"
-          >
-            <span>💾</span>
-            <span>{isSavingAll ? 'جاري الحفظ والترحيل...' : 'حفظ وترحيل سجل الحضور اليومي'}</span>
-          </button>
-
-          {/* Quick Mark Remaining as Present (Only on non-Friday work days) */}
-          {unmarkedCount > 0 && !isFriday && (
-            <button
-              type="button"
-              disabled={isSavingAll}
-              onClick={onBulkMarkRemainingPresent}
-              className="win-btn px-3 py-1.5 font-bold text-xs text-emerald-950 bg-emerald-100 flex items-center gap-1.5 border border-emerald-400 cursor-pointer disabled:opacity-60"
-              title="تسجيل جميع الموظفين غير المسجلين كـ (حاضر في الموعد) دفعة واحدة وترحيلهم"
-            >
-              <span>⚡</span>
-              <span>{isSavingAll ? 'جاري التسجيل...' : `تسجيل المتبقين (${unmarkedCount}) كحاضرين`}</span>
-            </button>
-          )}
-
-          {isFriday && (
-            <div className="text-[11px] font-semibold text-blue-900 bg-blue-100 px-2 py-1 rounded border border-blue-300 flex items-center gap-1">
-              <span>ℹ️</span>
-              <span>الجمعة عطلة رسمية: يتم تسجيل العمل الإضافي لمن حضر فقط عبر (+إضافي)</span>
-            </div>
-          )}
-
-          {/* Approve All Button if HR/Admin */}
-          {canApprove && (
-            <button
-              type="button"
-              disabled={isSavingAll}
-              onClick={onApproveAllDailyRecords}
-              className="win-btn px-3 py-1.5 font-bold text-xs text-blue-900 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              title="اعتماد كافة سجلات الحضور المحفوظة لهذا اليوم"
-            >
-              <span>✓</span>
-              <span>{isSavingAll ? 'جاري الاعتماد...' : 'اعتماد سجلات اليوم'}</span>
-            </button>
-          )}
-
-          {/* Saved status indicator */}
-          <div className="flex items-center gap-1 px-2 py-1 rounded bg-white border border-[#808080] text-[11px] font-semibold">
-            <span className={unmarkedCount === 0 || isFriday ? 'text-emerald-700 font-bold' : 'text-amber-800'}>
-              {unmarkedCount === 0 ? '● السجل مكتمل ومحفوظ' : isFriday ? '● يوم عطلة رسمية مدفوعة' : `○ متبقي ${unmarkedCount} غير مسجل`}
-            </span>
-          </div>
+        <div className={`max-h-[65vh] overflow-auto ${isNavigating ? 'opacity-50' : ''}`} aria-busy={isNavigating}>
+          <table className="win-table attendance-table"><caption className="sr-only">سجل الحضور والغياب ليوم {selectedDate}</caption>
+            <thead><tr>{['الموظف', 'الوردية', 'حالة الحضور', 'العمل المسجل', 'الإجراءات', 'المغادرة'].map(label => <th key={label}>{label}</th>)}</tr></thead>
+            <tbody>{!filteredRows.length && <tr><td colSpan={6} className="p-12 text-center text-slate-400">لا يوجد موظفون مطابقون للبحث.</td></tr>}
+              {filteredRows.map(row => {
+                const emp = row.employee, att = row.attendance, pending = pendingEmpIds.has(emp.id) || isSavingAll || isNavigating;
+                const locked = !!row.isLocked, onLeave = ['PAID_LEAVE', 'UNPAID_LEAVE'].includes(row.attendanceType || '');
+                const status = !row.isMarked ? (isFriday ? 'عطلة أسبوعية' : 'غير مسجل') : row.attendanceType === 'HOLIDAY' ? 'عطلة رسمية' : row.attendanceType === 'PRESENT' ? (row.lateMinutes ? 'متأخر' : 'حاضر') : onLeave ? (row.leaveType === 'SICK' ? 'إجازة مرضية' : row.leaveType === 'ANNUAL' ? 'إجازة سنوية' : 'إجازة') : row.attendanceType === 'EXCUSED_ABSENCE' ? 'غياب بعذر' : 'غياب بدون عذر';
+                return <tr key={emp.id} aria-busy={pending}>
+                  <td className="min-w-[190px]"><div className="flex items-center gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-500">{emp.name.trim()[0]}</span><div><p className="font-semibold text-slate-800">{emp.name}</p><p className="mt-0.5 text-[11px] text-slate-400">{emp.employeeNo} · {emp.department} · {emp.employmentType === 'DAILY_WORKER' ? 'مياومة' : emp.employmentType === 'PROBATIONARY' ? 'تجربة' : 'مثبت'}</p></div></div></td>
+                  <td><span className="text-xs text-slate-500">{getEmployeeShiftCode(row.scheduledIn) === 'EVENING' ? 'مسائية' : 'صباحية'}</span><p dir="ltr" className="mt-1 whitespace-nowrap text-right font-mono text-xs text-slate-700">{row.scheduledIn.slice(0, 5)} – {row.scheduledOut.slice(0, 5)}</p></td>
+                  <td className="min-w-[145px]"><Badge variant={!row.isMarked || row.attendanceType === 'HOLIDAY' ? 'draft' : onLeave ? 'approved' : row.attendanceType === 'PRESENT' ? row.lateMinutes ? 'pending' : 'active' : 'danger'}>{status}</Badge>
+                    {onLeave && <p className={`mt-1 text-[11px] ${Number(att?.unpaidDays) > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>{Number(att?.unpaidDays) > 0 ? `${att?.unpaidDays} يوم بدون أجر` : 'مدفوعة دون خصم الغياب'}</p>}
+                    {row.lateMinutes > 0 && <p className="mt-1 text-xs text-amber-600">{formatDurationArabic(row.lateMinutes)}</p>}
+                    {row.earlyDeparture && <p className="mt-1 text-[11px] text-slate-400">مغادرة مبكرة: {formatDurationArabic(row.earlyDepartureMinutes)}</p>}
+                  </td>
+                  <td className="min-w-[100px] text-xs text-slate-500">{row.workedMinutes ? formatDurationArabic(row.workedMinutes) : '—'}
+                    {Number(att?.approvedOtHours) > 0 && <p className="mt-1 text-violet-600">+{att?.approvedOtHours} س إضافي</p>}
+                    {Number(att?.penaltyAmount) > 0 && <p className="mt-1 text-rose-600">مخالفة: {Number(att?.penaltyAmount).toFixed(1)} د.أ</p>}
+                    {Number(att?.deliveryAllowance) > 0 && <p className="mt-1 text-emerald-600">توصيل: {Number(att?.deliveryAllowance).toFixed(1)} د.أ</p>}
+                  </td>
+                  <td>{locked ? <span className="inline-flex items-center gap-1 text-xs text-slate-400"><LockKeyhole size={13} />مقفل لاعتماد الراتب</span> : <div className="flex items-center gap-1.5">
+                    <button type="button" disabled={pending || onLeave} onClick={() => onMarkPresent(emp.id)} className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-emerald-100 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-40"><Check size={13} />حضور</button>
+                    <ActionMenu label="غياب" disabled={pending || onLeave} items={[
+                      { label: 'غياب بعذر', description: 'يوم غير مدفوع وفق السياسة الحالية', onSelect: () => setExcusedModal({ open: true, employeeId: emp.id, employeeName: emp.name, reason: 'ظرف شخصي' }) },
+                      { label: 'غياب بدون عذر', description: 'خصم يومين وفق السياسة الحالية', danger: true, onSelect: () => onMarkUnexcusedAbsent(emp.id) },
+                    ]} />
+                    {canApprove && markLeaveAction && <ActionMenu label="إجازة" disabled={pending} items={[
+                      { label: 'إجازة مرضية', description: row.hasSickBalance ? `المتبقي: ${row.sickRemaining} يوم؛ الزائد بدون أجر` : 'أدخل الرصيد أولًا من شاشة الإجازات', onSelect: () => onMarkLeave(emp.id, 'SICK') },
+                      { label: 'إجازة سنوية', description: row.hasAnnualBalance ? `المتبقي: ${row.annualRemaining} يوم` : 'أدخل الرصيد أولًا من شاشة الإجازات', onSelect: () => onMarkLeave(emp.id, 'ANNUAL') },
+                      ...(att?.leaveId && cancelLeaveAction ? [{ label: 'إلغاء طلب الإجازة', description: 'إلغاء الطلب المرتبط وإعادة رصيده', danger: true, onSelect: () => onCancelLeave(emp.id, att.leaveId!) }] : []),
+                    ]} />}
+                    <ActionMenu label="المزيد" compact disabled={pending} items={[
+                      { label: 'تسجيل تأخير', disabled: onLeave, onSelect: () => openLate(row) },
+                      ...(updateOvertimeAction ? [{ label: 'ساعات إضافية', disabled: onLeave, onSelect: () => setOtModal({ open: true, employeeId: emp.id, employeeName: emp.name, otHours: Number(att?.approvedOtHours) || 1.5 }) }] : []),
+                      ...(recordPenaltyAction ? [{ label: 'مخالفة مالية', onSelect: () => setPenaltyModal({ open: true, employeeId: emp.id, employeeName: emp.name, amount: Number(att?.penaltyAmount) || 5, reason: att?.penaltyReason || 'مخالفة تعليمات العمل' }) }] : []),
+                      ...(recordDeliveryAllowanceAction ? [{ label: 'بدل توصيل', onSelect: () => setDeliveryModal({ open: true, employeeId: emp.id, employeeName: emp.name, amount: Number(att?.deliveryAllowance) || 5, reason: att?.deliveryReason || 'بدل توصيل' }) }] : []),
+                    ]} />
+                  </div>}</td>
+                  <td>{row.attendanceType === 'PRESENT' && att && !locked ? <button type="button" disabled={pending} onClick={() => openDeparture(row)} className="win-btn min-h-8 whitespace-nowrap px-2.5 py-1 text-xs">{row.earlyDeparture ? 'تعديل المغادرة' : 'مغادرة مبكرة'}</button> : <span className="text-slate-300">—</span>}</td>
+                </tr>;
+              })}
+            </tbody>
+          </table>
         </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Print Button */}
-          <Link
-            href={`/attendance/print?date=${selectedDate}`}
-            className="win-btn px-3.5 py-1.5 font-bold text-xs text-[#0A246A] flex items-center gap-1.5"
-            title="فتح سجل الحضور اليومي بنسخة رسمية جاهزة للطباعة والتوقيع A4 / PDF"
-          >
-            <span>🖨️</span>
-            <span>طباعة سجل اليوم (A4 / PDF)</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* KPI Stats Bar (Classic sunken tiles) */}
-      <div className="grid grid-cols-2 sm:grid-cols-9 gap-1 text-xs select-none">
-        <div className="win-sunken bg-white p-1 text-center">
-          <div className="text-[10px] text-[#404040]">الإجمالي</div>
-          <div className="text-sm font-bold text-black">{totalCount}</div>
-        </div>
-        <div className="win-sunken bg-white p-1 text-center border-r-2 border-emerald-600">
-          <div className="text-[10px] text-emerald-800">حاضر بالموعد</div>
-          <div className="text-sm font-bold text-emerald-700">{presentCount}</div>
-        </div>
-        <div className="win-sunken bg-white p-1 text-center border-r-2 border-amber-500">
-          <div className="text-[10px] text-amber-800">متأخرون</div>
-          <div className="text-sm font-bold text-amber-700">{lateCount}</div>
-        </div>
-        <div className="win-sunken bg-white p-1 text-center border-r-2 border-indigo-600">
-          <div className="text-[10px] text-indigo-800">غياب بعذر (خصم 1)</div>
-          <div className="text-sm font-bold text-indigo-700">{excusedCount}</div>
-        </div>
-        <div className="win-sunken bg-white p-1 text-center border-r-2 border-rose-600">
-          <div className="text-[10px] text-rose-800">غياب بدون عذر (خصم 2)</div>
-          <div className="text-sm font-bold text-rose-700">{unexcusedCount}</div>
-        </div>
-        <div className="win-sunken bg-white p-1 text-center border-r-2 border-blue-600">
-          <div className="text-[10px] text-blue-800">مغادرة مبكرة</div>
-          <div className="text-sm font-bold text-blue-700">{earlyDepartureCount}</div>
-        </div>
-        <div className="win-sunken bg-white p-1 text-center border-r-2 border-slate-400">
-          <div className="text-[10px] text-slate-600">{isFriday ? 'عطلة أسبوعية' : 'غير مسجل'}</div>
-          <div className="text-sm font-bold text-slate-600">{unmarkedCount}</div>
-        </div>
-        <div className="win-sunken bg-white p-1 text-center border-r-2 border-rose-500">
-          <div className="text-[10px] text-rose-800 font-bold">🚨 مخالفات اليوم</div>
-          <div className="text-sm font-bold text-rose-700 font-mono">
-            {penaltyCount > 0 ? `${penaltyCount} (-${penaltyTotal.toFixed(1)})` : '0'}
-          </div>
-        </div>
-        <div className="win-sunken bg-white p-1 text-center border-r-2 border-amber-500">
-          <div className="text-[10px] text-amber-900 font-bold">⛽ توصيل اليوم</div>
-          <div className="text-sm font-bold text-amber-800 font-mono">
-            {deliveryCount > 0 ? `${deliveryCount} (+${deliveryTotal.toFixed(1)})` : '0'}
-          </div>
-        </div>
-      </div>
-
-      {/* High-density Attendance Table */}
-      <div className="win-sunken bg-white overflow-x-auto">
-        <table className="win-table w-full text-right text-xs">
-          <thead>
-            <tr>
-              <th className="w-16">الرقم</th>
-              <th>اسم الموظف</th>
-              <th className="w-20">النوع</th>
-              <th className="w-24">القسم</th>
-              <th className="w-36">الوردية والدوام المجدول</th>
-              <th className="w-40">حالة الحضور والغياب</th>
-              <th className="w-24 font-bold">ساعات العمل</th>
-              <th className="text-center whitespace-nowrap min-w-[420px]">تسجيل الحضور والإضافي والمتغيرات</th>
-              <th className="w-24 text-center whitespace-nowrap">المغادرة</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredRows.length === 0 ? (
-              <tr>
-                <td colSpan={9} className="py-6 text-center text-[#808080]">
-                  لا يوجد موظفون مطابقون للشروط المحددة
-                </td>
-              </tr>
-            ) : (
-              filteredRows.map((row) => {
-                const emp = row.employee;
-                const att = row.attendance;
-                const isLocked = row.isLocked;
-                const empShift = getEmployeeShift(row.scheduledIn || emp.workStartTime);
-                const isEmpPending = pendingEmpIds.has(emp.id) || isSavingAll;
-
-                return (
-                  <tr key={emp.id} className="hover:bg-[#E8EEF7]">
-                    <td className="font-mono font-semibold">{emp.employeeNo}</td>
-                    <td className="font-semibold text-black">
-                      {emp.name}
-                    </td>
-                    <td>
-                      <span
-                        className={`inline-block px-1.5 py-0.5 text-[10px] font-bold rounded border ${
-                          emp.employmentType === 'DAILY_WORKER'
-                            ? 'bg-amber-100 text-amber-900 border-amber-300'
-                            : emp.employmentType === 'PROBATIONARY'
-                            ? 'bg-blue-100 text-blue-900 border-blue-300'
-                            : 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                        }`}
-                      >
-                        {emp.employmentType === 'DAILY_WORKER'
-                          ? 'مياومة'
-                          : emp.employmentType === 'PROBATIONARY'
-                          ? 'تجريبي'
-                          : 'مثبت'}
-                      </span>
-                    </td>
-                    <td className="text-slate-700">{emp.department}</td>
-                    <td className="whitespace-nowrap">
-                      <div className="flex flex-col gap-0.5">
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold rounded border ${empShift.badgeBg} ${empShift.badgeText} ${empShift.badgeBorder} w-fit`}
-                        >
-                          <span>{empShift.icon}</span>
-                          <span>{empShift.name}</span>
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-600">
-                          {row.scheduledIn.slice(0, 5)} - {row.scheduledOut.slice(0, 5)}
-                        </span>
-                      </div>
-                    </td>
-                    <td>
-                      {!row.isMarked ? (
-                        isFriday ? (
-                          <span className="text-blue-900 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 font-semibold text-[11px] inline-flex items-center gap-1">
-                            <span>🕌</span>
-                            <span>عطلة أسبوعية (مدفوعة)</span>
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 font-medium">غير مسجل</span>
-                        )
-                      ) : row.attendanceType === 'PRESENT' ? (
-                        <div className="flex flex-col gap-0.5">
-                          {isFriday && Number(att?.approvedOtHours) > 0 ? (
-                            <span className="text-purple-900 font-bold flex items-center gap-1 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
-                              <span>⚡</span>
-                              <span>عمل إضافي بالجمعة ({att?.approvedOtHours} س)</span>
-                            </span>
-                          ) : row.lateMinutes > 0 ? (
-                            <span className="text-amber-800 font-bold flex items-center gap-1">
-                              <span>⚠</span>
-                              <span>متأخر ({formatDurationArabic(row.lateMinutes)})</span>
-                            </span>
-                          ) : (
-                            <span className="text-emerald-800 font-bold flex items-center gap-1">
-                              <span>✓</span>
-                              <span>حاضر في الموعد</span>
-                            </span>
-                          )}
-                          {row.earlyDeparture && (
-                            <span className="text-blue-800 font-semibold text-[10px]">
-                              ← غادر مبكراً ({formatDurationArabic(row.earlyDepartureMinutes)})
-                            </span>
-                          )}
-                        </div>
-                      ) : row.attendanceType === 'EXCUSED_ABSENCE' ? (
-                        <span className="text-indigo-800 font-bold flex items-center gap-1" title={att?.departureReason || ''}>
-                          <span>ℹ</span>
-                          <span>غياب بعذر (خصم يوم)</span>
-                        </span>
-                      ) : row.attendanceType === 'UNEXCUSED_ABSENCE' || row.attendanceType === 'ABSENT' ? (
-                        <span className="text-rose-700 font-bold flex items-center gap-1">
-                          <span>✗</span>
-                          <span>غياب بدون عذر (خصم يومين)</span>
-                        </span>
-                      ) : (
-                        <span className="text-purple-700 font-medium">{row.attendanceType}</span>
-                      )}
-
-                      {/* Display penalty badge if recorded on this day */}
-                      {att && Number(att.penaltyAmount) > 0 && (
-                        <div className="mt-1">
-                          <button
-                            type="button"
-                            disabled={isLocked}
-                            onClick={() => {
-                              setPenaltyModal({
-                                open: true,
-                                employeeId: emp.id,
-                                employeeName: emp.name,
-                                amount: Number(att.penaltyAmount),
-                                reason: att.penaltyReason || '',
-                              });
-                            }}
-                            className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-900 bg-rose-50 border border-rose-300 px-1.5 py-0.5 rounded hover:bg-rose-100 cursor-pointer text-right"
-                            title={`مخالفة: ${att.penaltyReason || ''} (انقر للتعديل)`}
-                          >
-                            <span>🚨</span>
-                            <span>مخالفة: -{Number(att.penaltyAmount).toFixed(1)} د.أ</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Display delivery allowance badge if recorded on this day */}
-                      {att && Number(att.deliveryAllowance) > 0 && (
-                        <div className="mt-1">
-                          <button
-                            type="button"
-                            disabled={isLocked}
-                            onClick={() => {
-                              setDeliveryModal({
-                                open: true,
-                                employeeId: emp.id,
-                                employeeName: emp.name,
-                                amount: Number(att.deliveryAllowance),
-                                reason: att.deliveryReason || '',
-                              });
-                            }}
-                            className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-950 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded hover:bg-amber-100 cursor-pointer text-right"
-                            title={`بدل توصيل: ${att.deliveryReason || ''} (انقر للتعديل)`}
-                          >
-                            <span>⛽</span>
-                            <span>توصيل: +{Number(att.deliveryAllowance).toFixed(1)} د.أ</span>
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                    <td className="font-mono text-[11px]">
-                      {row.workedMinutes > 0 ? formatDurationArabic(row.workedMinutes) : '-'}
-                    </td>
-                    <td className="text-center whitespace-nowrap">
-                      {isLocked ? (
-                        <span className="text-[10px] text-slate-500 font-semibold" title="الدوام مقفل لاعتماد مسير الرواتب">
-                          🔒 مقفل
-                        </span>
-                      ) : (
-                        <div className="inline-flex items-center gap-1 justify-center whitespace-nowrap">
-                          {/* Green: حضور */}
-                          <button
-                            type="button"
-                            disabled={isEmpPending}
-                            onClick={() => onMarkPresent(emp.id)}
-                            className={`win-btn text-[10px] px-1.5 py-0.5 font-bold whitespace-nowrap ${
-                              row.attendanceType === 'PRESENT' && row.lateMinutes === 0
-                                ? 'bg-emerald-200 text-emerald-950 ring-1 ring-emerald-600'
-                                : 'text-emerald-800'
-                            }`}
-                            title="حضور في موعد الدوام المحدد (0 تأخير)"
-                          >
-                            {pendingEmpIds.has(emp.id) ? '⏳...' : '✓ حضور'}
-                          </button>
-
-                          {/* Yellow/Orange: تأخير */}
-                          <button
-                            type="button"
-                            disabled={isEmpPending}
-                            onClick={() => {
-                              const isEvening = empShift.code === 'EVENING';
-                              const defaultArrival = new Date().toTimeString().slice(0, 5);
-                              const schedStart = row.scheduledIn.slice(0, 5);
-                              let arrivalSuggestion = '08:15';
-                              if (isEvening) {
-                                arrivalSuggestion = defaultArrival > '17:00' ? defaultArrival : '17:15';
-                              } else {
-                                arrivalSuggestion = defaultArrival > schedStart ? defaultArrival : '08:15';
-                              }
-
-                              setLateModal({
-                                open: true,
-                                employeeId: emp.id,
-                                employeeName: emp.name,
-                                scheduledIn: schedStart,
-                                arrivalTime: arrivalSuggestion,
-                              });
-                            }}
-                            className={`win-btn text-[10px] px-1.5 py-0.5 font-bold whitespace-nowrap ${
-                              row.attendanceType === 'PRESENT' && row.lateMinutes > 0
-                                ? 'bg-amber-200 text-amber-950 ring-1 ring-amber-600'
-                                : 'text-amber-800'
-                            }`}
-                            title="تسجيل وقت الحضور الفعلي واحتساب دقائق التأخير"
-                          >
-                            ⏰ تأخير
-                          </button>
-
-                          {/* Indigo: غياب بعذر */}
-                          <button
-                            type="button"
-                            disabled={isEmpPending}
-                            onClick={() => {
-                              setExcusedModal({
-                                open: true,
-                                employeeId: emp.id,
-                                employeeName: emp.name,
-                                reason: 'ظرف صحي / طبي',
-                              });
-                            }}
-                            className={`win-btn text-[10px] px-1.5 py-0.5 font-bold whitespace-nowrap ${
-                              row.attendanceType === 'EXCUSED_ABSENCE'
-                                ? 'bg-indigo-200 text-indigo-950 ring-1 ring-indigo-600'
-                                : 'text-indigo-800'
-                            }`}
-                            title="تسجيل غياب بعذر (خصم يوم واحد)"
-                          >
-                            📝 بعذر
-                          </button>
-
-                          {/* Red: غياب بدون عذر */}
-                          <button
-                            type="button"
-                            disabled={isEmpPending}
-                            onClick={() => onMarkUnexcusedAbsent(emp.id)}
-                            className={`win-btn text-[10px] px-1.5 py-0.5 font-bold whitespace-nowrap ${
-                              row.attendanceType === 'UNEXCUSED_ABSENCE' || row.attendanceType === 'ABSENT'
-                                ? 'bg-rose-200 text-rose-950 ring-1 ring-rose-600'
-                                : 'text-rose-800'
-                            }`}
-                            title="تسجيل غياب بدون عذر (خصم يومين عقوبة)"
-                          >
-                            ❌ بدون عذر (خصم 2)
-                          </button>
-
-                          {/* Purple: عمل إضافي */}
-                          <button
-                            type="button"
-                            disabled={isEmpPending}
-                            onClick={() => {
-                              setOtModal({
-                                open: true,
-                                employeeId: emp.id,
-                                employeeName: emp.name,
-                                otHours: Number(att?.approvedOtHours) || 1.5,
-                              });
-                            }}
-                            className={`win-btn text-[10px] px-1.5 py-0.5 font-bold whitespace-nowrap ${
-                              att && Number(att.approvedOtHours) > 0
-                                ? 'bg-purple-200 text-purple-950 ring-1 ring-purple-600'
-                                : 'text-purple-900'
-                            }`}
-                            title="تسجيل أو تعديل ساعات العمل الإضافي المعتمدة للموظف"
-                          >
-                            {att && Number(att.approvedOtHours) > 0 ? `⚡ إضافي (${att.approvedOtHours}س)` : '⚡ +إضافي'}
-                          </button>
-
-                          {/* Red Alert: عقوبة مخالفة */}
-                          <button
-                            type="button"
-                            disabled={isEmpPending}
-                            onClick={() => {
-                              setPenaltyModal({
-                                open: true,
-                                employeeId: emp.id,
-                                employeeName: emp.name,
-                                amount: Number(att?.penaltyAmount) || 5,
-                                reason: att?.penaltyReason || 'مخالفة تعليمات العمل / إتلاف أو تقصير',
-                              });
-                            }}
-                            className={`win-btn text-[10px] px-1.5 py-0.5 font-bold whitespace-nowrap ${
-                              att && Number(att.penaltyAmount) > 0
-                                ? 'bg-rose-200 text-rose-950 ring-1 ring-rose-600'
-                                : 'text-rose-900'
-                            }`}
-                            title="تسجيل عقوبة مالية أو خصم مخالفة على الموظف في هذا اليوم"
-                          >
-                            {att && Number(att.penaltyAmount) > 0 ? `🚨 مخالفة (${Number(att.penaltyAmount).toFixed(1)}د)` : '🚨 مخالفة'}
-                          </button>
-
-                          {/* Amber: بدل توصيل ديزل ومصنع */}
-                          <button
-                            type="button"
-                            disabled={isEmpPending}
-                            onClick={() => {
-                              setDeliveryModal({
-                                open: true,
-                                employeeId: emp.id,
-                                employeeName: emp.name,
-                                amount: Number(att?.deliveryAllowance) || 5,
-                                reason: att?.deliveryReason || 'إحضار ديزل للرافعة الشوكية',
-                              });
-                            }}
-                            className={`win-btn text-[10px] px-1.5 py-0.5 font-bold whitespace-nowrap ${
-                              att && Number(att.deliveryAllowance) > 0
-                                ? 'bg-amber-200 text-amber-950 ring-1 ring-amber-600'
-                                : 'text-amber-900'
-                            }`}
-                            title="تسجيل بدل توصيل نقدي للعامل بسيارته الخاصة (مثل إحضار ديزل للمصنع)"
-                          >
-                            {att && Number(att.deliveryAllowance) > 0 ? `⛽ توصيل (+${Number(att.deliveryAllowance).toFixed(1)}د)` : '⛽ توصيل'}
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                    <td className="text-center">
-                      {row.attendanceType === 'PRESENT' && att && !isLocked ? (
-                        <button
-                          type="button"
-                          disabled={isEmpPending}
-                          onClick={() => {
-                            const isEvening = getEmployeeShiftCode(row.scheduledIn) === 'EVENING';
-                            let defaultLeave = '14:30';
-                            if (att?.clockOut && row.earlyDeparture) {
-                              const d = new Date(att.clockOut);
-                              defaultLeave = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
-                            } else if (isEvening) {
-                              defaultLeave = '20:00';
-                            }
-                            setEarlyDepartureModal({
-                              open: true,
-                              attendanceId: att.id,
-                              employeeName: emp.name,
-                              scheduledOut: row.scheduledOut.slice(0, 5),
-                              departureTime: defaultLeave,
-                              reason: att.departureReason || 'شخصي',
-                            });
-                          }}
-                          className={`win-btn text-[10px] px-1.5 py-0.5 ${
-                            row.earlyDeparture ? 'bg-blue-100 font-bold text-blue-900' : 'text-slate-800'
-                          }`}
-                          title="تسجيل انصراف مبكر واحتساب دقائق الخصم"
-                        >
-                          {row.earlyDeparture ? 'تعديل' : 'مغادرة'}
-                        </button>
-                      ) : (
-                        <span className="text-slate-300">-</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-xs text-slate-400"><span>{filteredRows.length} موظف · مرضية {sickCount} · سنوية {annualCount}</span><span>مغادرة مبكرة {earlyDepartureCount} · مخالفات {penaltyTotal.toFixed(1)} د.أ · توصيل {deliveryTotal.toFixed(1)} د.أ</span>{isNavigating && <span role="status">جارٍ تحميل اليوم...</span>}</div>
+      </section>
 
       {/* Excused Absence Modal Dialog */}
       <Modal

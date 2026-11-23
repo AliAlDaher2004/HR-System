@@ -4,6 +4,7 @@
 
 # Next.js build output
 /.next/
+/.next-preview/
 /out/
 /build
 

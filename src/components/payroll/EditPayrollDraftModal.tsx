@@ -68,7 +68,7 @@ export function EditPayrollDraftModal({
   const unpaidDeduction = isDailyWorker ? 0 : unpaidDays * unpaidDayRate;
 
   const isSocialSecurity = Boolean(payroll.socialSecurityRegistered);
-  const socialSecurityDeduction = isSocialSecurity ? Math.round(basicEarned * 0.075 * 100) / 100 : 0;
+  const socialSecurityDeduction = isSocialSecurity ? Math.round(basicEarned * 0.075 * 1000) / 1000 : 0;
 
   const loans = Number(payroll.loanDeduction || 0);
   const lateDeduction = Number(payroll.lateDeduction || 0);

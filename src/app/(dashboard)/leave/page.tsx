@@ -1,144 +1,86 @@
 import React from 'react';
 import { getCurrentUser } from '@/lib/auth/session';
 import { redirect } from 'next/navigation';
-import { getLeaveRequests, createLeaveRequest, approveLeaveRequest, rejectLeaveRequest, getLeaveBalances } from '@/lib/services/leave-service';
+import { getLeaveRequests, createLeaveRequest, approveLeaveRequest, rejectLeaveRequest,
+  cancelLeaveRequest, getYearLeaveBalances, saveRemainingLeaveBalances } from '@/lib/services/leave-service';
 import { getEmployees } from '@/lib/services/employee-service';
-import { Card, Button, Badge, Alert } from '@/components/ui';
-import { CalendarDays, Plus, CheckCircle, XCircle } from 'lucide-react';
+import { Card, Badge } from '@/components/ui';
 import { revalidatePath } from 'next/cache';
 import { CreateLeaveModal } from '@/components/leave/CreateLeaveModal';
+import { LeaveBalancesEditor } from '@/components/leave/LeaveBalancesEditor';
+import { LeaveRequestActions } from '@/components/leave/LeaveRequestActions';
 
-export default async function LeavePage() {
+function refreshViews() {
+  revalidatePath('/leave'); revalidatePath('/attendance'); revalidatePath('/payroll');
+  revalidatePath('/employees', 'layout');
+}
+
+export default async function LeavePage({ searchParams }: { searchParams: Promise<{ year?: string }> }) {
   const user = await getCurrentUser();
   if (!user) redirect('/login');
-
-  if (user.role === 'SUPERVISOR') {
-    redirect('/');
-  }
-
-  const [employees, requests] = await Promise.all([
-    getEmployees(user),
-    getLeaveRequests(user),
+  if (user.role === 'SUPERVISOR') redirect('/');
+  const params = await searchParams;
+  const requestedYear = Number(params.year || new Date().getFullYear());
+  const year = Number.isInteger(requestedYear) && requestedYear >= 2000 && requestedYear <= 2100 ? requestedYear : new Date().getFullYear();
+  const canManage = ['ADMIN', 'HR'].includes(user.role);
+  const [employees, allRequests, balances] = await Promise.all([
+    getEmployees(user), getLeaveRequests(user), canManage ? getYearLeaveBalances(user, year) : Promise.resolve([]),
   ]);
+  const requests = allRequests.filter((r: any) => r.startDate.slice(0, 4) === String(year));
 
-  async function handleCreateRequest(formData: FormData) {
+  async function handleCreate(form: FormData) {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-
-    await createLeaveRequest(currentUser, {
-      employeeId: formData.get('employeeId') as string,
-      balanceId: (formData.get('balanceId') as string) || null,
-      startDate: formData.get('startDate') as string,
-      endDate: formData.get('endDate') as string,
-      chargeDays: parseFloat(formData.get('chargeDays') as string),
-      paid: formData.get('paid') === 'true',
-      reason: (formData.get('reason') as string) || undefined,
-    });
-
-    revalidatePath('/leave');
+    const actor = await getCurrentUser(); if (!actor) throw new Error('غير مصرح');
+    const type = String(form.get('leaveType'));
+    if (!['ANNUAL', 'SICK', 'UNPAID'].includes(type)) throw new Error('نوع الإجازة غير صالح.');
+    await createLeaveRequest(actor, { employeeId: String(form.get('employeeId')),
+      leaveType: type === 'UNPAID' ? undefined : type as 'ANNUAL' | 'SICK', paid: type !== 'UNPAID',
+      startDate: String(form.get('startDate')), endDate: String(form.get('endDate')),
+      chargeDays: Number(form.get('chargeDays')), reason: String(form.get('reason') || '') });
+    await refreshViews();
   }
-
-  async function handleApprove(formData: FormData) {
+  async function handleSaveBalances(form: FormData) {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-
-    const leaveId = formData.get('leaveId') as string;
-    await approveLeaveRequest(currentUser, leaveId);
-    revalidatePath('/leave');
+    const actor = await getCurrentUser(); if (!actor) throw new Error('غير مصرح');
+    const items = JSON.parse(String(form.get('balances')));
+    if (!Array.isArray(items)) throw new Error('قائمة الأرصدة غير صالحة.');
+    await saveRemainingLeaveBalances(actor, Number(form.get('year')), items);
+    await refreshViews();
   }
-
-  async function handleReject(formData: FormData) {
+  async function handleRequest(id: string, operation: 'approve' | 'reject' | 'cancel') {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-
-    const leaveId = formData.get('leaveId') as string;
-    await rejectLeaveRequest(currentUser, leaveId);
-    revalidatePath('/leave');
+    const actor = await getCurrentUser(); if (!actor) throw new Error('غير مصرح');
+    if (operation === 'approve') await approveLeaveRequest(actor, id);
+    else if (operation === 'reject') await rejectLeaveRequest(actor, id);
+    else if (operation === 'cancel') await cancelLeaveRequest(actor, id);
+    else throw new Error('العملية غير صالحة.');
+    await refreshViews();
   }
-
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#15324F]">إدارة الإجازات والأرصدة</h1>
-          <p className="text-slate-500 text-sm mt-1">متابعة طلبات الإجازات السنوية والمرضية، التحقق من الأرصدة، واعتماد الإجازات</p>
-        </div>
-
-        {['ADMIN', 'HR'].includes(user.role) && (
-          <CreateLeaveModal employees={employees} createLeaveAction={handleCreateRequest} />
-        )}
-      </div>
-
-      <Card className="p-0 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-right text-sm">
-            <thead className="bg-slate-50 border-b text-slate-600 font-semibold">
-              <tr>
-                <th className="py-3 px-4">اسم الموظف</th>
-                <th className="py-3 px-4">من تاريخ</th>
-                <th className="py-3 px-4">إلى تاريخ</th>
-                <th className="py-3 px-4">الأيام</th>
-                <th className="py-3 px-4">النوع</th>
-                <th className="py-3 px-4">السبب</th>
-                <th className="py-3 px-4">الحالة</th>
-                <th className="py-3 px-4">الإجراءات</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {requests.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-8 text-center text-slate-400">
-                    لا توجد طلبات إجازة مسجلة
-                  </td>
-                </tr>
-              ) : (
-                requests.map((r: any) => (
-                  <tr key={r.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-3 px-4 font-semibold text-[#15324F]">{r.employeeName}</td>
-                    <td className="py-3 px-4 font-mono">{r.startDate}</td>
-                    <td className="py-3 px-4 font-mono">{r.endDate}</td>
-                    <td className="py-3 px-4 font-mono font-bold">{r.chargeDays} يوم</td>
-                    <td className="py-3 px-4">
-                      <span className={r.paid ? 'text-emerald-700 font-medium' : 'text-amber-700 font-medium'}>
-                        {r.paid ? 'مدفوعة' : 'بدون راتب'}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-slate-600">{r.reason || '-'}</td>
-                    <td className="py-3 px-4">
-                      <Badge variant={r.status === 'APPROVED' ? 'approved' : r.status === 'PENDING' ? 'pending' : 'rejected'}>
-                        {r.status === 'APPROVED' ? 'معتمد' : r.status === 'PENDING' ? 'معلق' : r.status === 'REJECTED' ? 'مرفوض' : 'ملغى'}
-                      </Badge>
-                    </td>
-                    <td className="py-3 px-4">
-                      {r.status === 'PENDING' && ['ADMIN', 'HR'].includes(user.role) && (
-                        <div className="flex items-center space-x-2 space-x-reverse">
-                          <form action={handleApprove}>
-                            <input type="hidden" name="leaveId" value={r.id} />
-                            <Button type="submit" size="sm" variant="outline" className="text-emerald-700 border-emerald-300 hover:bg-emerald-50">
-                              <CheckCircle className="w-3.5 h-3.5 ml-1" />
-                              اعتماد
-                            </Button>
-                          </form>
-                          <form action={handleReject}>
-                            <input type="hidden" name="leaveId" value={r.id} />
-                            <Button type="submit" size="sm" variant="outline" className="text-rose-700 border-rose-300 hover:bg-rose-50">
-                              <XCircle className="w-3.5 h-3.5 ml-1" />
-                              رفض
-                            </Button>
-                          </form>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+  return <div className="space-y-5">
+    <div className="flex flex-wrap justify-between items-center gap-3">
+      <div><h1 className="text-2xl font-bold text-[#15324F]">إدارة الإجازات والأرصدة</h1>
+        <p className="text-slate-600 text-sm mt-1">ترصيد الإجازات السنوية والمرضية وربطها تلقائيًا بالحضور والرواتب</p></div>
+      {canManage && <CreateLeaveModal employees={employees} balances={balances} year={year} createLeaveAction={handleCreate} />}
     </div>
-  );
+    {canManage && <LeaveBalancesEditor rows={balances} year={year} saveAction={handleSaveBalances} />}
+    <Card className="p-0 overflow-hidden"><h2 className="px-4 py-3 font-bold">سجل الإجازات — {year}</h2>
+      <div className="overflow-x-auto"><table className="w-full text-right text-sm">
+        <thead className="bg-slate-50 border-b text-slate-600"><tr>
+          {['الموظف', 'من', 'إلى', 'الأيام', 'نوع الإجازة', 'مدفوع / بدون أجر', 'السبب', 'الحالة', 'الإجراءات'].map(label => <th key={label} className="py-3 px-3">{label}</th>)}
+        </tr></thead><tbody className="divide-y divide-slate-100">
+          {!requests.length && <tr><td colSpan={9} className="p-8 text-center text-slate-400">لا توجد طلبات إجازة لهذه السنة</td></tr>}
+          {requests.map((r: any) => <tr key={r.id} className="hover:bg-slate-50">
+            <td className="p-3 font-semibold">{r.employeeName}<span className="block text-xs text-slate-400">{r.employeeNo}</span></td>
+            <td className="px-3 font-mono">{r.startDate}</td><td className="px-3 font-mono">{r.endDate}</td>
+            <td className="px-3 font-mono">{r.chargeDays}</td><td className="px-3">{r.leaveTypeLabel}</td>
+            <td className="px-3"><span className="block text-emerald-700">{r.paidDays} يوم مدفوع</span>
+              {Number(r.unpaidDays) > 0 && <span className="block text-rose-700">{r.unpaidDays} يوم بدون أجر</span>}</td>
+            <td className="px-3 text-slate-600">{r.reason || '-'}</td>
+            <td className="px-3"><Badge variant={r.status === 'APPROVED' ? 'approved' : r.status === 'PENDING' ? 'pending' : 'rejected'}>
+              {r.status === 'APPROVED' ? 'معتمد' : r.status === 'PENDING' ? 'معلق' : r.status === 'REJECTED' ? 'مرفوض' : 'ملغى'}</Badge></td>
+            <td className="p-3">{canManage && <LeaveRequestActions id={r.id} status={r.status} action={handleRequest} />}</td>
+          </tr>)}
+        </tbody></table></div>
+    </Card>
+  </div>;
 }

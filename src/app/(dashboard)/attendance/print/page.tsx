@@ -260,10 +260,10 @@ export default async function PrintDailyAttendancePage({
                         statusText = 'غياب بدون عذر';
                         statusStyle = 'text-rose-800 font-bold';
                       } else if (row.attendanceType === 'PAID_LEAVE') {
-                        statusText = 'إجازة مدفوعة';
+                        statusText = `${row.leaveType === 'SICK' ? 'إجازة مرضية' : row.leaveType === 'ANNUAL' ? 'إجازة سنوية' : 'إجازة'} مدفوعة`;
                         statusStyle = 'text-blue-800 font-semibold';
                       } else if (row.attendanceType === 'UNPAID_LEAVE') {
-                        statusText = 'إجازة بدون راتب';
+                        statusText = `${row.leaveType === 'SICK' ? 'إجازة مرضية' : row.leaveType === 'ANNUAL' ? 'إجازة سنوية' : 'إجازة'} (${att?.unpaidDays} يوم بدون أجر)`;
                         statusStyle = 'text-purple-800 font-semibold';
                       }
                     }

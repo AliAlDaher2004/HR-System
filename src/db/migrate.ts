@@ -7,8 +7,12 @@ import dotenv from 'dotenv';
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 export async function runMigrations(customPglite?: PGlite) {
-  const migrationPath = path.resolve(__dirname, 'migrations/0001_initial_schema.sql');
-  const sql = fs.readFileSync(migrationPath, 'utf8');
+  const migrationPath = path.resolve(__dirname, 'migrations');
+  const sql = fs.readdirSync(migrationPath)
+    .filter((name) => /^\d+.*\.sql$/.test(name))
+    .sort()
+    .map((name) => fs.readFileSync(path.join(migrationPath, name), 'utf8'))
+    .join('\n');
 
   console.log('Running database migrations from:', migrationPath);
 
@@ -20,7 +24,7 @@ export async function runMigrations(customPglite?: PGlite) {
 
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl || process.env.USE_PGLITE === 'true') {
-    const localDataDir = path.resolve(process.cwd(), './data/postgres.db');
+    const localDataDir = path.resolve(process.env.PGLITE_DATA_DIR || path.join(process.cwd(), './data/postgres.db'));
     fs.mkdirSync(path.dirname(localDataDir), { recursive: true });
     const pglite = new PGlite(localDataDir);
     await pglite.exec(sql);

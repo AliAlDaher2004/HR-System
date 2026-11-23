@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import fs from 'fs';
 import path from 'path';
+import { readPrivateFile, PRIVATE_BUCKETS, PrivateBucket } from '@/lib/supabase/storage';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -14,6 +14,9 @@ export async function GET(req: NextRequest) {
   try {
     const rawPayload = Buffer.from(token, 'base64url').toString('utf8');
     const { bucket, filePath, expiresAt, signature } = JSON.parse(rawPayload);
+    if (!Object.values(PRIVATE_BUCKETS).includes(bucket) || typeof filePath !== 'string' || !Number.isFinite(expiresAt) || typeof signature !== 'string') {
+      return new NextResponse('رمز التحميل غير صالح', { status: 400 });
+    }
 
     // 1. Verify expiration
     if (Date.now() > expiresAt) {
@@ -32,21 +35,13 @@ export async function GET(req: NextRequest) {
     }
 
     // 3. Locate private file
-    const localStoreDir = path.resolve(process.cwd(), './storage/private', bucket);
-    const fullPath = path.join(localStoreDir, path.basename(filePath));
-
-    if (!fs.existsSync(fullPath)) {
+    const file = await readPrivateFile(bucket as PrivateBucket, filePath);
+    if (!file) {
       return new NextResponse('الملف المطلوب غير موجود', { status: 404 });
     }
 
-    const fileBuffer = fs.readFileSync(fullPath);
-    const ext = path.extname(fullPath).toLowerCase();
-    const contentType = 
-      ext === '.pdf' ? 'application/pdf' :
-      ext === '.png' ? 'image/png' :
-      ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' :
-      ext === '.docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' :
-      'application/octet-stream';
+    const fileBuffer = new Uint8Array(file.content);
+    const contentType = file.contentType;
 
     return new NextResponse(fileBuffer, {
       headers: {

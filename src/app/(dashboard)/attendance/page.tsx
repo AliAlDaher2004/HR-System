@@ -1,143 +1,86 @@
-import React from 'react';
 import { getCurrentUser } from '@/lib/auth/session';
 import { redirect } from 'next/navigation';
-import {
-  getDailyAttendanceSheet,
-  markPresent,
-  markAbsent,
-  recordEarlyDeparture,
-  updateOvertimeHours,
-  recordDailyPenalty,
-  recordDeliveryAllowance,
-  getLockedEmployeeIds,
-  bulkMarkPresentForDate,
-  approveAllDailyAttendance,
-} from '@/lib/services/attendance-service';
+import { getDailyAttendanceSheet, markPresent, markAbsent, recordEarlyDeparture, updateOvertimeHours,
+  recordDailyPenalty, recordDeliveryAllowance, bulkMarkPresentForDate, approveAllDailyAttendance } from '@/lib/services/attendance-service';
+import { recordAttendanceLeave, cancelLeaveRequest } from '@/lib/services/leave-service';
 import { revalidatePath } from 'next/cache';
 import { DailyAttendanceSheetClient } from '@/components/attendance/DailyAttendanceSheetClient';
+import { attendanceRowView } from '@/lib/utils/attendance-view';
+import type { UserSession } from '@/lib/auth/rbac';
+import type { EmployeeAttendanceRow } from '@/lib/types/attendance';
 
-export default async function AttendancePage({
-  searchParams,
-}: {
-  searchParams: Promise<{
-    date?: string;
-  }>;
-}) {
-  const user = await getCurrentUser();
-  if (!user) redirect('/login');
+async function actor() {
+  const user = await getCurrentUser(); if (!user) throw new Error('غير مصرح'); return user;
+}
+async function readRow(user: UserSession, employeeId: string, date: string) {
+  const [row] = await getDailyAttendanceSheet(user, date, undefined, employeeId);
+  return row ? attendanceRowView(row) : null;
+}
 
-  const resolvedParams = await searchParams;
-  const todayStr = new Date().toISOString().split('T')[0];
-  const selectedDate = resolvedParams.date || todayStr;
+export default async function AttendancePage({ searchParams }: { searchParams: Promise<{ date?: string }> }) {
+  const user = await getCurrentUser(); if (!user) redirect('/login');
+  const params = await searchParams;
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Amman', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const selectedDate = params.date && /^\d{4}-\d{2}-\d{2}$/.test(params.date) && Number.isFinite(Date.parse(params.date)) ? params.date : today;
+  const rawRows = await getDailyAttendanceSheet(user, selectedDate);
+  const rows: EmployeeAttendanceRow[] = rawRows.map(attendanceRowView);
+  const departments = Array.from(new Set(rows.map(row => row.employee.department))).filter(Boolean);
 
-  // Fetch daily attendance sheet and lock statuses in parallel
-  const [rawDailyRows, lockedEmpIds] = await Promise.all([
-    getDailyAttendanceSheet(user, selectedDate),
-    getLockedEmployeeIds(selectedDate),
-  ]);
-
-  const departments = Array.from(new Set(rawDailyRows.map((r: any) => r.employee.department))).filter(Boolean) as string[];
-
-  const dailyRowsWithLocks = rawDailyRows.map((row: any) => ({
-    ...row,
-    isLocked: lockedEmpIds.has(row.employee.id),
-    attendance: row.attendance
-      ? {
-          ...row.attendance,
-          clockIn: row.attendance.clockIn ? row.attendance.clockIn.toISOString() : null,
-          clockOut: row.attendance.clockOut ? row.attendance.clockOut.toISOString() : null,
-        }
-      : null,
-  }));
-
-  // Server Actions for Fast Daily Attendance
-  async function handleMarkPresent(employeeId: string, date: string, arrivalTime?: string) {
+  // Returning just the changed row lets Next skip regenerating the full current page.
+  // These authenticated screens read fresh DB data on navigation; bulk operations still revalidate.
+  async function handlePresent(employeeId: string, date: string, arrival?: string) {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-    await markPresent(currentUser, employeeId, date, arrivalTime);
-    revalidatePath('/attendance');
+    const user = await actor(); await markPresent(user, employeeId, date, arrival);
+    return readRow(user, employeeId, date);
   }
-
-  async function handleMarkAbsent(
-    employeeId: string,
-    date: string,
-    absenceType: 'EXCUSED_ABSENCE' | 'UNEXCUSED_ABSENCE' | 'ABSENT' = 'UNEXCUSED_ABSENCE',
-    reason?: string
-  ) {
+  async function handleAbsent(employeeId: string, date: string, type: 'EXCUSED_ABSENCE' | 'UNEXCUSED_ABSENCE' | 'ABSENT', reason?: string) {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-    await markAbsent(currentUser, employeeId, date, absenceType, reason);
-    revalidatePath('/attendance');
+    const user = await actor(); await markAbsent(user, employeeId, date, type, reason);
+    return readRow(user, employeeId, date);
   }
-
-  async function handleRecordEarlyDeparture(attendanceId: string, clockOutTime: string, reason: string) {
+  async function handleLeave(employeeId: string, date: string, type: 'ANNUAL' | 'SICK') {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-    await recordEarlyDeparture(currentUser, attendanceId, clockOutTime, reason);
-    revalidatePath('/attendance');
+    const user = await actor(); const result = await recordAttendanceLeave(user, employeeId, date, type);
+    return { ...result, row: await readRow(user, employeeId, date) };
   }
-
-  async function handleUpdateOvertime(employeeId: string, date: string, otHours: number) {
+  async function handleCancelLeave(id: string, employeeId: string, date: string) {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-    await updateOvertimeHours(currentUser, employeeId, date, otHours);
-    revalidatePath('/attendance');
+    const user = await actor(); await cancelLeaveRequest(user, id);
+    return readRow(user, employeeId, date);
   }
-
-  async function handleBulkMarkPresent(date: string, onlyUnmarked: boolean = true) {
+  async function handleDeparture(id: string, time: string, reason: string) {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-    const result = await bulkMarkPresentForDate(currentUser, date, onlyUnmarked);
-    revalidatePath('/attendance');
-    return result;
+    const user = await actor(); const record = await recordEarlyDeparture(user, id, time, reason);
+    return readRow(user, record.employeeId, record.workDate);
   }
-
-  async function handleRecordPenalty(employeeId: string, date: string, amount: number, reason: string) {
+  async function handleOvertime(employeeId: string, date: string, hours: number) {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-    await recordDailyPenalty(currentUser, employeeId, date, amount, reason);
-    revalidatePath('/attendance');
+    const user = await actor(); await updateOvertimeHours(user, employeeId, date, hours);
+    return readRow(user, employeeId, date);
   }
-
-  async function handleRecordDeliveryAllowance(employeeId: string, date: string, amount: number, reason: string) {
+  async function handlePenalty(employeeId: string, date: string, amount: number, reason: string) {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-    await recordDeliveryAllowance(currentUser, employeeId, date, amount, reason);
-    revalidatePath('/attendance');
+    const user = await actor(); await recordDailyPenalty(user, employeeId, date, amount, reason);
+    return readRow(user, employeeId, date);
   }
-
-  async function handleApproveAllDaily(date: string) {
+  async function handleDelivery(employeeId: string, date: string, amount: number, reason: string) {
     'use server';
-    const currentUser = await getCurrentUser();
-    if (!currentUser) throw new Error('غير مصرح');
-    const result = await approveAllDailyAttendance(currentUser, date);
-    revalidatePath('/attendance');
-    return result;
+    const user = await actor(); await recordDeliveryAllowance(user, employeeId, date, amount, reason);
+    return readRow(user, employeeId, date);
   }
-
-  return (
-    <div className="space-y-2">
-      <DailyAttendanceSheetClient
-        initialDate={selectedDate}
-        rows={dailyRowsWithLocks as any}
-        departments={departments}
-        markPresentAction={handleMarkPresent}
-        markAbsentAction={handleMarkAbsent}
-        recordEarlyDepartureAction={handleRecordEarlyDeparture}
-        updateOvertimeAction={handleUpdateOvertime}
-        recordPenaltyAction={handleRecordPenalty}
-        recordDeliveryAllowanceAction={handleRecordDeliveryAllowance}
-        bulkMarkPresentAction={handleBulkMarkPresent}
-        approveAllDailyAction={handleApproveAllDaily}
-        canApprove={['ADMIN', 'HR'].includes(user.role)}
-      />
-    </div>
-  );
+  async function handleBulk(date: string, onlyUnmarked = true) {
+    'use server';
+    const result = await bulkMarkPresentForDate(await actor(), date, onlyUnmarked);
+    revalidatePath('/attendance'); return result;
+  }
+  async function handleApprove(date: string) {
+    'use server';
+    const result = await approveAllDailyAttendance(await actor(), date);
+    revalidatePath('/attendance'); return result;
+  }
+  return <DailyAttendanceSheetClient initialDate={selectedDate} rows={rows} departments={departments}
+    markPresentAction={handlePresent} markAbsentAction={handleAbsent} markLeaveAction={handleLeave} cancelLeaveAction={handleCancelLeave}
+    recordEarlyDepartureAction={handleDeparture} updateOvertimeAction={handleOvertime} recordPenaltyAction={handlePenalty}
+    recordDeliveryAllowanceAction={handleDelivery} bulkMarkPresentAction={handleBulk} approveAllDailyAction={handleApprove}
+    canApprove={['ADMIN', 'HR'].includes(user.role)} />;
 }

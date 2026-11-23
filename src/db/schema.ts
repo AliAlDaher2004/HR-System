@@ -9,8 +9,10 @@ import {
   time,
   numeric,
   integer,
+  doublePrecision,
   jsonb,
   uniqueIndex,
+  customType,
 } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
 
@@ -113,6 +115,8 @@ export const leaveRequests = pgTable('leave_requests', {
   endDate: date('end_date').notNull(),
   chargeDays: numeric('charge_days', { precision: 5, scale: 2 }).notNull(),
   paid: boolean('paid').notNull().default(true),
+  paidDays: numeric('paid_days', { precision: 5, scale: 2 }),
+  source: varchar('source', { length: 20 }).notNull().default('REQUEST').$type<'REQUEST' | 'ATTENDANCE'>(),
   status: varchar('status', { length: 20 }).notNull().default('PENDING').$type<'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED'>(),
   reason: text('reason'),
   attachment: varchar('attachment', { length: 500 }),
@@ -140,6 +144,7 @@ export const attendance = pgTable('attendance', {
   departureRecordedAt: timestamp('departure_recorded_at', { withTimezone: true }),
   attendanceType: varchar('attendance_type', { length: 30 }).notNull().$type<'PRESENT' | 'ABSENT' | 'EXCUSED_ABSENCE' | 'UNEXCUSED_ABSENCE' | 'PAID_LEAVE' | 'UNPAID_LEAVE' | 'HOLIDAY'>(),
   unpaidDays: numeric('unpaid_days', { precision: 5, scale: 2 }).notNull().default('0'),
+  paidLeaveDays: numeric('paid_leave_days', { precision: 5, scale: 2 }),
   approvedOtHours: numeric('approved_ot_hours', { precision: 5, scale: 2 }).notNull().default('0'),
   status: varchar('status', { length: 20 }).notNull().default('DRAFT').$type<'DRAFT' | 'APPROVED'>(),
   penaltyAmount: numeric('penalty_amount', { precision: 12, scale: 3 }).notNull().default('0'),
@@ -184,7 +189,7 @@ export const payroll = pgTable('payroll', {
   otRate: numeric('ot_rate', { precision: 12, scale: 3 }).notNull().default('0.000'),
   unpaidDays: numeric('unpaid_days', { precision: 5, scale: 2 }).notNull().default('0.00'),
   unpaidDayRate: numeric('unpaid_day_rate', { precision: 12, scale: 3 }).notNull().default('0.000'),
-  workedDays: integer('worked_days').notNull().default(0),
+  workedDays: doublePrecision('worked_days').notNull().default(0),
   workedMinutes: integer('worked_minutes').notNull().default(0),
   lateMinutes: integer('late_minutes').notNull().default(0),
   lateDeduction: numeric('late_deduction', { precision: 12, scale: 3 }).notNull().default('0.000'),
@@ -197,6 +202,7 @@ export const payroll = pgTable('payroll', {
   otherDeductions: numeric('other_deductions', { precision: 12, scale: 3 }).notNull().default('0.000'),
   loanDeduction: numeric('loan_deduction', { precision: 12, scale: 3 }).notNull().default('0.000'),
   netPay: numeric('net_pay', { precision: 12, scale: 3 }),
+  calculationSnapshot: jsonb('calculation_snapshot'),
   status: varchar('status', { length: 20 }).notNull().default('DRAFT').$type<'DRAFT' | 'APPROVED' | 'PAID' | 'CANCELLED'>(),
   paymentMethod: varchar('payment_method', { length: 50 }),
   paymentReference: varchar('payment_reference', { length: 100 }),
@@ -279,6 +285,20 @@ export const warnings = pgTable('warnings', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// File bytes are stored in PostgreSQL together with their metadata.
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
+export const privateFiles = pgTable('private_files', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  bucket: varchar('bucket', { length: 40 }).notNull(),
+  objectPath: varchar('object_path', { length: 1000 }).notNull(),
+  contentType: varchar('content_type', { length: 150 }).notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  sha256: varchar('sha256', { length: 64 }).notNull(),
+  content: bytea('content').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [uniqueIndex('private_files_bucket_path_key').on(table.bucket, table.objectPath)]);
 
 // Relations
 export const employeesRelations = relations(employees, ({ many }) => ({

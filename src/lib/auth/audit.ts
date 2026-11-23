@@ -19,8 +19,7 @@ export async function logAuditEvent({
   oldStatus = null,
   newStatus = null,
   metadata = {},
-}: AuditLogParams) {
-  const db = getDb();
+}: AuditLogParams, db = getDb()) {
 
   try {
     await db.insert(schema.auditLog).values({

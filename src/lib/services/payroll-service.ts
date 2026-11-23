@@ -3,6 +3,8 @@ import { eq, and, or, sql, desc, asc, gte, lte } from 'drizzle-orm';
 import { UserSession, RBAC, AuthorizationError, requireRole, assertCanApprovePayroll, assertCanViewFinancials } from '../auth/rbac';
 import { logAuditEvent } from '../auth/audit';
 import { getSystemSettings } from './settings-service';
+import { getPayableAttendanceDays } from '../utils/leave';
+import { socialSecurityApplies } from '../utils/social-security';
 
 export interface NetCalculationResult {
   employmentType?: 'PERMANENT' | 'PROBATIONARY' | 'DAILY_WORKER';
@@ -237,6 +239,34 @@ export function computeNetPayroll(values: {
   };
 }
 
+/** Shared financial view for screens, exports and payslips. Reads never change payroll. */
+export function resolvePayrollCalculation(record: any, employee: any = record): NetCalculationResult {
+  const frozen = record.status === 'APPROVED' || record.status === 'PAID';
+  const snapshot = record.calculationSnapshot;
+  if (frozen && snapshot?.version === 1 && snapshot.calculation) {
+    return { ...snapshot.calculation, netPreview: Number(record.netPay ?? snapshot.calculation.netPreview) };
+  }
+  const n = (key: string) => Number(record[key] ?? 0);
+  const employmentType = frozen
+    ? (n('dailyRate') > 0 ? 'DAILY_WORKER' : 'PERMANENT')
+    : (employee?.employmentType || 'PERMANENT');
+  const calc = computeNetPayroll({ employmentType,
+    workedDays: n('workedDays'), dailyRate: n('dailyRate'), basicEarned: n('basicEarned'),
+    allowancesEarned: n('allowancesEarned'), deliveryAllowance: n('deliveryAllowance'), gratuities: n('gratuities'),
+    otHours: n('otHours'), otRate: n('otRate'), otherAdditions: n('otherAdditions'), unpaidDays: n('unpaidDays'),
+    unpaidDayRate: n('unpaidDayRate'), lateMinutes: n('lateMinutes'), lateDeduction: n('lateDeduction'),
+    earlyDepartureMinutes: n('earlyDepartureMinutes'), earlyDepartureDeduction: n('earlyDepartureDeduction'),
+    otherDeductions: n('otherDeductions'), loanDeduction: n('loanDeduction'),
+    socialSecurityRegistered: socialSecurityApplies(employee, record.periodEnd),
+  });
+  // Legacy finalized records have no snapshot. Their stored payment is authoritative.
+  if (frozen && record.netPay !== null && record.netPay !== undefined) {
+    calc.netPreview = n('netPay');
+    calc.totalDeductions = Math.round((calc.grossPay - calc.netPreview) * 1000) / 1000;
+  }
+  return calc;
+}
+
 export async function getPayrolls(
   actor: UserSession,
   filters?: {
@@ -257,6 +287,7 @@ export async function getPayrolls(
     department: schema.employees.department,
     employmentType: schema.employees.employmentType,
     socialSecurityRegistered: schema.employees.socialSecurityRegistered,
+    socialSecurityRegistrationDate: schema.employees.socialSecurityRegistrationDate,
     contractId: schema.payroll.contractId,
     periodStart: schema.payroll.periodStart,
     periodEnd: schema.payroll.periodEnd,
@@ -280,9 +311,11 @@ export async function getPayrolls(
     otherDeductions: schema.payroll.otherDeductions,
     loanDeduction: schema.payroll.loanDeduction,
     netPay: schema.payroll.netPay,
+    calculationSnapshot: schema.payroll.calculationSnapshot,
     status: schema.payroll.status,
     paymentMethod: schema.payroll.paymentMethod,
     paymentReference: schema.payroll.paymentReference,
+    approvedBy: schema.payroll.approvedBy,
     approvedAt: schema.payroll.approvedAt,
     paidAt: schema.payroll.paidAt,
     notes: schema.payroll.notes,
@@ -307,40 +340,13 @@ export async function getPayrolls(
     : await query.orderBy(desc(schema.payroll.periodStart), asc(schema.employees.employeeNo));
 
   const mapped = rows.map((p: any) => {
-    const calc = computeNetPayroll({
-      employmentType: p.employmentType,
-      workedDays: p.workedDays,
-      dailyRate: parseFloat(p.dailyRate || '0'),
-      basicEarned: parseFloat(p.basicEarned || '0'),
-      allowancesEarned: parseFloat(p.allowancesEarned || '0'),
-      deliveryAllowance: parseFloat(p.deliveryAllowance || '0'),
-      gratuities: parseFloat(p.gratuities || '0'),
-      otHours: parseFloat(p.otHours || '0'),
-      otRate: parseFloat(p.otRate || '0'),
-      otherAdditions: parseFloat(p.otherAdditions || '0'),
-      unpaidDays: parseFloat(p.unpaidDays || '0'),
-      unpaidDayRate: parseFloat(p.unpaidDayRate || '0'),
-      socialSecurityRegistered: p.socialSecurityRegistered,
-      lateMinutes: p.lateMinutes,
-      lateDeduction: parseFloat(p.lateDeduction || '0'),
-      earlyDepartureMinutes: p.earlyDepartureMinutes,
-      earlyDepartureDeduction: parseFloat(p.earlyDepartureDeduction || '0'),
-      otherDeductions: parseFloat(p.otherDeductions || '0'),
-      loanDeduction: parseFloat(p.loanDeduction || '0'),
-    });
-
+    const calc = resolvePayrollCalculation(p);
     const correctNetPay = calc.netPreview.toFixed(3);
-
-    // Auto-heal remote DB if frozen netPay differs from computed netPay
-    if (p.netPay && p.netPay !== correctNetPay && (p.status === 'APPROVED' || p.status === 'PAID')) {
-      db.update(schema.payroll)
-        .set({ netPay: correctNetPay })
-        .where(eq(schema.payroll.id, p.id))
-        .catch(() => {});
-    }
 
     return {
       ...p,
+      employmentType: calc.employmentType,
+      socialSecurityRegistered: socialSecurityApplies(p, p.periodEnd),
       deliveryAllowance: calc.deliveryAllowance.toFixed(3),
       grossPay: calc.grossPay.toFixed(3),
       totalDeductions: calc.totalDeductions.toFixed(3),
@@ -371,6 +377,7 @@ export async function getPayrollById(actor: UserSession, payrollId: string) {
     jobTitle: schema.employees.jobTitle,
     employmentType: schema.employees.employmentType,
     socialSecurityRegistered: schema.employees.socialSecurityRegistered,
+    socialSecurityRegistrationDate: schema.employees.socialSecurityRegistrationDate,
     contractId: schema.payroll.contractId,
     periodStart: schema.payroll.periodStart,
     periodEnd: schema.payroll.periodEnd,
@@ -394,6 +401,7 @@ export async function getPayrollById(actor: UserSession, payrollId: string) {
     otherDeductions: schema.payroll.otherDeductions,
     loanDeduction: schema.payroll.loanDeduction,
     netPay: schema.payroll.netPay,
+    calculationSnapshot: schema.payroll.calculationSnapshot,
     status: schema.payroll.status,
     paymentMethod: schema.payroll.paymentMethod,
     paymentReference: schema.payroll.paymentReference,
@@ -408,39 +416,13 @@ export async function getPayrollById(actor: UserSession, payrollId: string) {
 
   if (!record) throw new Error('كشف الراتب غير موجود');
 
-  const calc = computeNetPayroll({
-    employmentType: record.employmentType,
-    workedDays: record.workedDays,
-    dailyRate: parseFloat(record.dailyRate || '0'),
-    basicEarned: parseFloat(record.basicEarned || '0'),
-    allowancesEarned: parseFloat(record.allowancesEarned || '0'),
-    deliveryAllowance: parseFloat(record.deliveryAllowance || '0'),
-    gratuities: parseFloat(record.gratuities || '0'),
-    otHours: parseFloat(record.otHours || '0'),
-    otRate: parseFloat(record.otRate || '0'),
-    otherAdditions: parseFloat(record.otherAdditions || '0'),
-    unpaidDays: parseFloat(record.unpaidDays || '0'),
-    unpaidDayRate: parseFloat(record.unpaidDayRate || '0'),
-    socialSecurityRegistered: record.socialSecurityRegistered,
-    lateMinutes: record.lateMinutes,
-    lateDeduction: parseFloat(record.lateDeduction || '0'),
-    earlyDepartureMinutes: record.earlyDepartureMinutes,
-    earlyDepartureDeduction: parseFloat(record.earlyDepartureDeduction || '0'),
-    otherDeductions: parseFloat(record.otherDeductions || '0'),
-    loanDeduction: parseFloat(record.loanDeduction || '0'),
-  });
-
+  const calc = resolvePayrollCalculation(record);
   const correctNetPay = calc.netPreview.toFixed(3);
-
-  if (record.netPay && record.netPay !== correctNetPay && (record.status === 'APPROVED' || record.status === 'PAID')) {
-    db.update(schema.payroll)
-      .set({ netPay: correctNetPay })
-      .where(eq(schema.payroll.id, record.id))
-      .catch(() => {});
-  }
 
   return {
     ...record,
+    employmentType: calc.employmentType,
+    socialSecurityRegistered: socialSecurityApplies(record, record.periodEnd),
     deliveryAllowance: calc.deliveryAllowance.toFixed(3),
     grossPay: calc.grossPay.toFixed(3),
     totalDeductions: calc.totalDeductions.toFixed(3),
@@ -740,7 +722,7 @@ export async function createPayrollDraft(
     )
   );
 
-  const workedDays = attendances.filter((a: any) => a.attendanceType === 'PRESENT').length;
+  const workedDays = getPayableAttendanceDays(attendances);
   const workedMinutes = attendances.reduce((acc: number, a: any) => acc + (a.workedMinutes || 0), 0);
   const lateMinutes = data.lateMinutes !== undefined ? data.lateMinutes : attendances.reduce((acc: number, a: any) => acc + (a.lateMinutes || 0), 0);
   const earlyDepartureMinutes = data.earlyDepartureMinutes !== undefined ? data.earlyDepartureMinutes : attendances.reduce((acc: number, a: any) => acc + (a.earlyDepartureMinutes || 0), 0);
@@ -867,13 +849,13 @@ export async function createPayrollDraft(
     otherAdditions: data.otherAdditions ?? 0,
     unpaidDays: totalUnpaidDays,
     unpaidDayRate,
-    socialSecurityRegistered: emp.socialSecurityRegistered,
+    socialSecurityRegistered: socialSecurityApplies(emp, periodEnd),
     lateMinutes,
     lateDeduction,
     earlyDepartureMinutes,
     earlyDepartureDeduction,
     otherDeductions: finalOtherDeductions,
-    loanDeduction: autoLoanDeduction,
+    loanDeduction: finalLoanDeduction,
   });
 
   return {
@@ -888,7 +870,8 @@ export async function createPayrollDraft(
 }
 
 export async function refreshPayrollDraft(actor: UserSession, payrollId: string) {
-  requireRole(actor, ['ADMIN', 'ACCOUNTANT']);
+  // HR leave changes refresh derived attendance totals; manual payroll editing stays finance-only.
+  requireRole(actor, ['ADMIN', 'ACCOUNTANT', 'HR']);
   const db = getDb();
 
   const [payrollRecord] = await db.select().from(schema.payroll).where(eq(schema.payroll.id, payrollId));
@@ -912,7 +895,7 @@ export async function refreshPayrollDraft(actor: UserSession, payrollId: string)
     )
   );
 
-  const workedDays = attendances.filter((a: any) => a.attendanceType === 'PRESENT').length;
+  const workedDays = getPayableAttendanceDays(attendances);
   const workedMinutes = attendances.reduce((acc: number, a: any) => acc + (a.workedMinutes || 0), 0);
   const lateMinutes = attendances.reduce((acc: number, a: any) => acc + (a.lateMinutes || 0), 0);
   const earlyDepartureMinutes = attendances.reduce((acc: number, a: any) => acc + (a.earlyDepartureMinutes || 0), 0);
@@ -1012,7 +995,7 @@ export async function refreshPayrollDraft(actor: UserSession, payrollId: string)
     otherAdditions: parseFloat(payrollRecord.otherAdditions || '0'),
     unpaidDays: totalUnpaidDays,
     unpaidDayRate,
-    socialSecurityRegistered: Boolean(emp?.socialSecurityRegistered),
+    socialSecurityRegistered: socialSecurityApplies(emp, payrollRecord.periodEnd),
     lateMinutes,
     lateDeduction,
     earlyDepartureMinutes,
@@ -1040,8 +1023,9 @@ export async function refreshPayrollDraft(actor: UserSession, payrollId: string)
       updatedBy: actor.id,
       updatedAt: new Date(),
     })
-    .where(eq(schema.payroll.id, payrollId))
+    .where(and(eq(schema.payroll.id, payrollId), eq(schema.payroll.status, 'DRAFT')))
     .returning();
+  if (!updated) throw new Error('الكشف لم يعد مسودة قابلة للتعديل.');
 
   return {
     ...updated,
@@ -1153,7 +1137,7 @@ export async function validatePayrollCompleteness(payrollId: string): Promise<{
     otherAdditions: parseFloat(payrollRecord.otherAdditions || '0'),
     unpaidDays: parseFloat(payrollRecord.unpaidDays || '0'),
     unpaidDayRate: parseFloat(payrollRecord.unpaidDayRate || '0'),
-    socialSecurityRegistered: Boolean(emp.socialSecurityRegistered),
+    socialSecurityRegistered: socialSecurityApplies(emp, payrollRecord.periodEnd),
     lateMinutes: payrollRecord.lateMinutes,
     lateDeduction: parseFloat(payrollRecord.lateDeduction || '0'),
     earlyDepartureMinutes: payrollRecord.earlyDepartureMinutes,
@@ -1223,7 +1207,7 @@ export async function approvePayroll(actor: UserSession, payrollId: string) {
     otherAdditions: parseFloat(payrollRecord.otherAdditions || '0'),
     unpaidDays: parseFloat(payrollRecord.unpaidDays || '0'),
     unpaidDayRate: parseFloat(payrollRecord.unpaidDayRate || '0'),
-    socialSecurityRegistered: Boolean(emp?.socialSecurityRegistered),
+    socialSecurityRegistered: socialSecurityApplies(emp, payrollRecord.periodEnd),
     lateMinutes: payrollRecord.lateMinutes,
     lateDeduction: parseFloat(payrollRecord.lateDeduction || '0'),
     earlyDepartureMinutes: payrollRecord.earlyDepartureMinutes,
@@ -1236,14 +1220,16 @@ export async function approvePayroll(actor: UserSession, payrollId: string) {
   const [approved] = await db.update(schema.payroll)
     .set({
       netPay: calc.netPreview.toFixed(3),
+      calculationSnapshot: { version: 1, calculation: calc },
       status: 'APPROVED',
       approvedBy: actor.id,
       approvedAt: new Date(),
       updatedBy: actor.id,
       updatedAt: new Date(),
     })
-    .where(eq(schema.payroll.id, payrollId))
+    .where(and(eq(schema.payroll.id, payrollId), eq(schema.payroll.status, 'DRAFT')))
     .returning();
+  if (!approved) throw new Error('تم اعتماد الكشف أو تغييره بالفعل.');
 
   await logAuditEvent({
     actor,
@@ -1445,8 +1431,8 @@ export async function updatePayrollDraft(
 
   const [payrollRecord] = await db.select().from(schema.payroll).where(eq(schema.payroll.id, data.payrollId));
   if (!payrollRecord) throw new Error('كشف الراتب غير موجود');
-  if (payrollRecord.status === 'PAID') {
-    throw new Error('تعديل كشف الراتب غير متاح للكشوف التي تم صرفها (PAID).');
+  if (payrollRecord.status !== 'DRAFT') {
+    throw new Error('التعديل متاح فقط لمسودات الرواتب؛ الكشف المعتمد أو المدفوع مقفل.');
   }
 
   const [emp] = await db.select().from(schema.employees).where(eq(schema.employees.id, payrollRecord.employeeId));
@@ -1559,7 +1545,7 @@ export async function updatePayrollDraft(
     otherAdditions: updatedOtherAdditions,
     unpaidDays: updatedUnpaidDays,
     unpaidDayRate,
-    socialSecurityRegistered: Boolean(emp?.socialSecurityRegistered),
+    socialSecurityRegistered: socialSecurityApplies(emp, payrollRecord.periodEnd),
     lateMinutes: updatedLateMinutes,
     lateDeduction,
     earlyDepartureMinutes: updatedEarlyDepartureMinutes,
@@ -1594,8 +1580,9 @@ export async function updatePayrollDraft(
       updatedBy: actor.id,
       updatedAt: new Date(),
     })
-    .where(eq(schema.payroll.id, data.payrollId))
+    .where(and(eq(schema.payroll.id, data.payrollId), eq(schema.payroll.status, 'DRAFT')))
     .returning();
+  if (!updated) throw new Error('الكشف لم يعد مسودة قابلة للتعديل.');
 
   await logAuditEvent({
     actor,
@@ -1626,6 +1613,8 @@ export async function deletePayrollRun(
   if (!existing) {
     throw new Error('مسير الراتب غير موجود أو تم حذفه مسبقاً');
   }
+
+  if (existing.status === 'APPROVED' || existing.status === 'PAID') throw new Error('لا يمكن حذف كشف راتب معتمد أو مدفوع.');
 
   // Delete/unlink linked repayments if any exist
   await db.delete(schema.repayments).where(eq(schema.repayments.payrollId, payrollId));
@@ -1876,7 +1865,7 @@ export async function getMonthlyPayrollAdjustmentSheet(
       )
     );
 
-    const workedDays = attendances.filter((a: any) => a.attendanceType === 'PRESENT').length;
+    const workedDays = getPayableAttendanceDays(attendances);
     const workedMinutes = attendances.reduce((acc: number, a: any) => acc + (a.workedMinutes || 0), 0);
     let lateMinutes = attendances.reduce((acc: number, a: any) => acc + (a.lateMinutes || 0), 0);
     let earlyDepartureMinutes = attendances.reduce((acc: number, a: any) => acc + (a.earlyDepartureMinutes || 0), 0);
@@ -1996,7 +1985,7 @@ export async function getMonthlyPayrollAdjustmentSheet(
     const lateDeduction = Math.round(lateMinutes * minuteDeductionRate * 1000) / 1000;
     const earlyDepartureDeduction = Math.round(earlyDepartureMinutes * minuteDeductionRate * 1000) / 1000;
 
-    const socialSecurityDeduction = emp.socialSecurityRegistered
+    const socialSecurityDeduction = socialSecurityApplies(emp, periodEnd)
       ? Math.round(basicEarned * 0.075 * 1000) / 1000
       : 0;
 
@@ -2013,7 +2002,7 @@ export async function getMonthlyPayrollAdjustmentSheet(
       otherAdditions,
       unpaidDays,
       unpaidDayRate,
-      socialSecurityRegistered: emp.socialSecurityRegistered,
+      socialSecurityRegistered: socialSecurityApplies(emp, periodEnd),
       lateMinutes,
       lateDeduction,
       earlyDepartureMinutes,
@@ -2032,7 +2021,7 @@ export async function getMonthlyPayrollAdjustmentSheet(
       department: emp.department,
       jobTitle: emp.jobTitle || 'موظف',
       employmentType: emp.employmentType,
-      socialSecurityRegistered: emp.socialSecurityRegistered || false,
+      socialSecurityRegistered: socialSecurityApplies(emp, periodEnd),
       workedDays,
       otHours,
       unpaidDays,
@@ -2065,6 +2054,15 @@ export async function getMonthlyPayrollAdjustmentSheet(
       payrollId,
       payrollStatus,
     });
+    if (draft && (draft.status === 'APPROVED' || draft.status === 'PAID')) {
+      const frozen = resolvePayrollCalculation(draft, emp);
+      Object.assign(rows[rows.length - 1], frozen, {
+        bonus: frozen.gratuities, socialSecurityRegistered: frozen.socialSecurityDeduction > 0,
+        lateHours: Math.round(frozen.lateMinutes / 60 * 100) / 100,
+        earlyDepartureHours: Math.round(frozen.earlyDepartureMinutes / 60 * 100) / 100,
+        otherDeductions: frozen.otherDeductions - dailyPenaltyTotal,
+      });
+    }
   }
 
   rows.sort((a, b) => {
@@ -2172,7 +2170,7 @@ export async function saveMonthlyPayrollAdjustments(
     let targetPayrollId: string | null = null;
 
     if (existing) {
-      if (existing.status === 'PAID' || existing.status === 'CANCELLED') {
+      if (existing.status !== 'DRAFT') {
         // Skip updating locked/paid payrolls to preserve paid state
         continue;
       }

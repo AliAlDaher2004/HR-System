@@ -171,6 +171,7 @@ export function PayrollAdjustmentsClient({
     field: keyof EditableFields,
     value: any
   ) => {
+    if (initialRows.some(row => row.employeeId === empId && ['APPROVED', 'PAID'].includes(row.payrollStatus))) return;
     setRowEdits((prev) => {
       const current = prev[empId];
       const updated = {
@@ -197,7 +198,7 @@ export function PayrollAdjustmentsClient({
   // Reset row to attendance defaults
   const handleResetRow = (empId: string) => {
     const original = initialRows.find((r) => r.employeeId === empId);
-    if (!original) return;
+    if (!original || ['APPROVED', 'PAID'].includes(original.payrollStatus)) return;
     setRowEdits((prev) => ({
       ...prev,
       [empId]: {
@@ -230,6 +231,11 @@ export function PayrollAdjustmentsClient({
       })
     );
     return sorted.map((r) => {
+      if (r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID') {
+        return { ...r, grossEarnings: r.grossPay, socialSecurity: r.socialSecurityDeduction,
+          loans: r.loanDeduction, otherDeductions: r.dailyPenalties + r.otherDeductions,
+          netPay: r.netPreview, hasAnyAdjustments: false };
+      }
       const edit = rowEdits[r.employeeId] || {
         basicEarned: r.basicEarned,
         allowancesEarned: r.allowancesEarned,
@@ -922,7 +928,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="1"
                         min="0"
-                        value={edit.basicEarned === 0 ? '' : edit.basicEarned}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.basicEarned === 0 ? '' : edit.basicEarned}
                         placeholder="0.00"
                         onChange={(e) =>
                           handleFieldChange(
@@ -946,7 +952,7 @@ export function PayrollAdjustmentsClient({
                         step="1"
                         min="0"
                         disabled={r.employmentType === 'DAILY_WORKER'}
-                        value={edit.allowancesEarned === 0 && r.employmentType === 'DAILY_WORKER' ? '0' : (edit.allowancesEarned === 0 ? '' : edit.allowancesEarned)}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.allowancesEarned === 0 && r.employmentType === 'DAILY_WORKER' ? '0' : (edit.allowancesEarned === 0 ? '' : edit.allowancesEarned)}
                         placeholder="0.00"
                         onChange={(e) =>
                           handleFieldChange(
@@ -970,7 +976,7 @@ export function PayrollAdjustmentsClient({
                           type="number"
                           step="0.5"
                           min="0"
-                          value={edit.deliveryAllowance === 0 ? '' : edit.deliveryAllowance}
+                          readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.deliveryAllowance === 0 ? '' : edit.deliveryAllowance}
                           placeholder="-"
                           onChange={(e) =>
                             handleFieldChange(
@@ -1006,7 +1012,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="1"
                         min="0"
-                        value={edit.bonus === 0 ? '' : edit.bonus}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.bonus === 0 ? '' : edit.bonus}
                         placeholder="-"
                         onChange={(e) =>
                           handleFieldChange(
@@ -1025,7 +1031,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="1"
                         min="0"
-                        value={edit.otherAdditions === 0 ? '' : edit.otherAdditions}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.otherAdditions === 0 ? '' : edit.otherAdditions}
                         placeholder="-"
                         onChange={(e) =>
                           handleFieldChange(
@@ -1044,7 +1050,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="0.5"
                         min="0"
-                        value={edit.otHours === 0 ? '' : edit.otHours}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.otHours === 0 ? '' : edit.otHours}
                         placeholder="-"
                         onChange={(e) =>
                           handleFieldChange(
@@ -1073,7 +1079,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="0.01"
                         min="0"
-                        value={edit.socialSecurity === 0 ? '' : edit.socialSecurity}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.socialSecurity === 0 ? '' : edit.socialSecurity}
                         placeholder="-"
                         onChange={(e) =>
                           handleFieldChange(
@@ -1092,7 +1098,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="1"
                         min="0"
-                        value={edit.loans === 0 ? '' : edit.loans}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.loans === 0 ? '' : edit.loans}
                         placeholder="-"
                         onChange={(e) =>
                           handleFieldChange(
@@ -1111,7 +1117,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="1"
                         min="0"
-                        value={edit.unpaidDays === 0 ? '' : edit.unpaidDays}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.unpaidDays === 0 ? '' : edit.unpaidDays}
                         placeholder="-"
                         onChange={(e) =>
                           handleFieldChange(
@@ -1135,7 +1141,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="0.5"
                         min="0"
-                        value={edit.earlyDepartureHours === 0 ? '' : edit.earlyDepartureHours}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.earlyDepartureHours === 0 ? '' : edit.earlyDepartureHours}
                         placeholder="-"
                         onChange={(e) =>
                           handleFieldChange(
@@ -1159,7 +1165,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="0.5"
                         min="0"
-                        value={edit.lateHours === 0 ? '' : edit.lateHours}
+                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.lateHours === 0 ? '' : edit.lateHours}
                         placeholder="-"
                         onChange={(e) =>
                           handleFieldChange(
@@ -1184,7 +1190,7 @@ export function PayrollAdjustmentsClient({
                           type="number"
                           step="1"
                           min="0"
-                          value={edit.otherDeductions === 0 ? '' : edit.otherDeductions}
+                          readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.otherDeductions === 0 ? '' : edit.otherDeductions}
                           placeholder="-"
                           onChange={(e) =>
                             handleFieldChange(

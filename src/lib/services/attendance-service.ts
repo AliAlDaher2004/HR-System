@@ -1,8 +1,9 @@
 import { getDb, schema } from '../../db';
 import { getSystemSettings } from './settings-service';
-import { eq, and, sql, desc, gte, lte } from 'drizzle-orm';
+import { eq, and, sql, desc, gte, lte, getTableColumns } from 'drizzle-orm';
 import { UserSession, RBAC, AuthorizationError, requireRole, assertCanApproveAttendance } from '../auth/rbac';
 import { logAuditEvent } from '../auth/audit';
+import { assertNoApprovedLeave, hasApprovedLeave } from './leave-ledger-service';
 
 export type AttendanceType = 'PRESENT' | 'ABSENT' | 'EXCUSED_ABSENCE' | 'UNEXCUSED_ABSENCE' | 'PAID_LEAVE' | 'UNPAID_LEAVE' | 'HOLIDAY';
 export type AttendanceStatus = 'DRAFT' | 'APPROVED';
@@ -197,64 +198,55 @@ export async function getAttendanceRecords(
     : await query.orderBy(desc(schema.attendance.workDate));
 }
 
-export async function getDailyAttendanceSheet(actor: UserSession, workDate: string, department?: string) {
+export async function getDailyAttendanceSheet(actor: UserSession, workDate: string, department?: string, employeeId?: string) {
   const db = getDb();
-
-  const employeesQuery = db.select().from(schema.employees)
-    .where(
-      and(
-        lte(schema.employees.startDate, workDate),
-        department ? eq(schema.employees.department, department) : sql`1=1`,
-        sql`(${schema.employees.endDate} IS NULL OR ${schema.employees.endDate} >= ${workDate} OR ${schema.employees.id} IN (SELECT employee_id FROM attendance WHERE work_date = ${workDate}))`,
-        sql`(${schema.employees.status} = 'ACTIVE' OR (${schema.employees.endDate} IS NOT NULL AND ${schema.employees.endDate} >= ${workDate}) OR ${schema.employees.id} IN (SELECT employee_id FROM attendance WHERE work_date = ${workDate}))`
-      )
-    )
+  const rowsQuery = db.select({
+    employee: { id: schema.employees.id, employeeNo: schema.employees.employeeNo, name: schema.employees.name,
+      department: schema.employees.department, employmentType: schema.employees.employmentType,
+      workStartTime: schema.employees.workStartTime, workEndTime: schema.employees.workEndTime, breakMinutes: schema.employees.breakMinutes },
+    attendance: getTableColumns(schema.attendance),
+    leaveType: schema.leaveBalances.leaveType,
+    isLocked: sql<boolean>`EXISTS (SELECT 1 FROM payroll p WHERE p.employee_id = ${schema.employees.id}
+      AND p.period_start <= ${workDate} AND p.period_end >= ${workDate} AND p.status IN ('APPROVED', 'PAID'))`,
+  }).from(schema.employees)
+    .leftJoin(schema.attendance, and(eq(schema.attendance.employeeId, schema.employees.id), eq(schema.attendance.workDate, workDate)))
+    .leftJoin(schema.leaveRequests, eq(schema.leaveRequests.id, schema.attendance.leaveId))
+    .leftJoin(schema.leaveBalances, eq(schema.leaveBalances.id, schema.leaveRequests.balanceId))
+    .where(and(lte(schema.employees.startDate, workDate),
+      department ? eq(schema.employees.department, department) : undefined,
+      employeeId ? eq(schema.employees.id, employeeId) : undefined,
+      sql`(${schema.employees.endDate} IS NULL OR ${schema.employees.endDate} >= ${workDate} OR ${schema.attendance.id} IS NOT NULL)`,
+      sql`(${schema.employees.status} = 'ACTIVE' OR (${schema.employees.endDate} IS NOT NULL AND ${schema.employees.endDate} >= ${workDate}) OR ${schema.attendance.id} IS NOT NULL)`))
     .orderBy(schema.employees.department, schema.employees.employeeNo);
-
-  const [settings, allEmployees, attendanceToday] = await Promise.all([
-    getSystemSettings(),
-    employeesQuery,
-    db.select().from(schema.attendance).where(eq(schema.attendance.workDate, workDate)),
-  ]);
-
-  const attendanceMap = new Map<string, any>(attendanceToday.map((a: any) => [a.employeeId, a]));
-
+  const mayViewBalances = ['ADMIN', 'HR'].includes(actor.role);
+  const balancesQuery = mayViewBalances ? db.select({
+    ...getTableColumns(schema.leaveBalances),
+    usedDays: sql`COALESCE(SUM(COALESCE(${schema.leaveRequests.paidDays}, CASE WHEN ${schema.leaveRequests.paid} THEN ${schema.leaveRequests.chargeDays} ELSE 0 END)), 0)`,
+  }).from(schema.leaveBalances).leftJoin(schema.leaveRequests, and(
+    eq(schema.leaveRequests.balanceId, schema.leaveBalances.id), eq(schema.leaveRequests.status, 'APPROVED')))
+    .where(and(eq(schema.leaveBalances.year, Number(workDate.slice(0, 4))), employeeId ? eq(schema.leaveBalances.employeeId, employeeId) : undefined))
+    .groupBy(schema.leaveBalances.id) : Promise.resolve([]);
+  const [settings, rows, balances] = await Promise.all([getSystemSettings(), rowsQuery, balancesQuery]);
+  const balanceMap = new Map<string, any>(balances.map((b: any) => [`${b.employeeId}:${b.leaveType}`, b]));
+  const remaining = (balance: any) => balance ? Math.max(0, Math.round((Number(balance.openingDays) + Number(balance.grantedDays) + Number(balance.adjustmentDays) - Number(balance.usedDays)) * 100) / 100) : 0;
   const defaultStart = settings?.defaultWorkStartTime || '08:00:00';
   const defaultEnd = settings?.defaultWorkEndTime || '17:00:00';
-  const defaultBreak = settings?.defaultBreakMinutes ?? 60;
-
-  return allEmployees.map((emp: any) => {
-    const att: any = attendanceMap.get(emp.id);
+  return rows.map((row: any) => {
+    const emp = row.employee, att = row.attendance;
     const schedIn = att?.scheduledIn || emp.workStartTime || defaultStart;
-    let schedOut = emp.workEndTime || defaultEnd;
-    if (att?.scheduledIn) {
-      const histShift = detectShift(att.scheduledIn.slice(0, 5), att.scheduledIn, emp.workEndTime, settings);
-      schedOut = histShift.schedEnd;
-    } else {
-      const empShift = detectShift(emp.workStartTime ? emp.workStartTime.slice(0, 5) : defaultStart.slice(0, 5), emp.workStartTime, emp.workEndTime, settings);
-      schedOut = empShift.schedEnd;
-    }
+    const shift = detectShift(schedIn.slice(0, 5), att?.scheduledIn || emp.workStartTime, emp.workEndTime, settings);
     const isEvening = getEmployeeShiftCode(schedIn) === 'EVENING';
-    const breakMins = att?.breakMinutes ?? (isEvening ? (emp.breakMinutes !== 60 && emp.breakMinutes !== null && emp.breakMinutes !== undefined ? emp.breakMinutes : 0) : (emp.breakMinutes ?? defaultBreak));
-
+    const sick = balanceMap.get(`${emp.id}:SICK`), annual = balanceMap.get(`${emp.id}:ANNUAL`);
     return {
-      employee: emp,
-      attendance: att || null,
-      scheduledIn: schedIn,
-      scheduledOut: schedOut,
-      breakMinutes: breakMins,
-      isMarked: Boolean(att),
-      status: att?.status || 'DRAFT',
-      attendanceType: att?.attendanceType || null,
-      lateMinutes: att?.lateMinutes ?? 0,
-      workedMinutes: att?.workedMinutes ?? 0,
-      earlyDeparture: att?.earlyDeparture ?? false,
-      earlyDepartureMinutes: att?.earlyDepartureMinutes ?? 0,
-      approvedOtHours: att?.approvedOtHours ? parseFloat(att.approvedOtHours) : 0,
-      penaltyAmount: att?.penaltyAmount ? parseFloat(att.penaltyAmount) : 0,
-      penaltyReason: att?.penaltyReason || null,
-      deliveryAllowance: att?.deliveryAllowance ? parseFloat(att.deliveryAllowance) : 0,
-      deliveryReason: att?.deliveryReason || null,
+      employee: emp, attendance: att || null, leaveType: row.leaveType || null, isLocked: row.isLocked,
+      sickRemaining: mayViewBalances ? remaining(sick) : null, annualRemaining: mayViewBalances ? remaining(annual) : null,
+      hasSickBalance: !!sick, hasAnnualBalance: !!annual, scheduledIn: schedIn, scheduledOut: shift.schedEnd || defaultEnd,
+      breakMinutes: att?.breakMinutes ?? (isEvening ? (emp.breakMinutes != null && emp.breakMinutes !== 60 ? emp.breakMinutes : 0) : (emp.breakMinutes ?? settings?.defaultBreakMinutes ?? 60)),
+      isMarked: !!att, status: att?.status || 'DRAFT', attendanceType: att?.attendanceType || null,
+      lateMinutes: att?.lateMinutes ?? 0, workedMinutes: att?.workedMinutes ?? 0,
+      earlyDeparture: att?.earlyDeparture ?? false, earlyDepartureMinutes: att?.earlyDepartureMinutes ?? 0,
+      approvedOtHours: Number(att?.approvedOtHours || 0), penaltyAmount: Number(att?.penaltyAmount || 0),
+      penaltyReason: att?.penaltyReason || null, deliveryAllowance: Number(att?.deliveryAllowance || 0), deliveryReason: att?.deliveryReason || null,
     };
   });
 }
@@ -266,6 +258,7 @@ export async function markPresent(
   actualArrivalTime?: string
 ) {
   const db = getDb();
+  await assertNoApprovedLeave(employeeId, workDate);
   const locked = await isAttendanceLocked(employeeId, workDate);
   if (locked) {
     throw new Error(`لا يمكن تسجيل أو تعديل الحضور لتاريخ (${workDate}) لأن كشف راتب هذه الفترة معتمد أو مدفوع مسبقاً.`);
@@ -395,6 +388,7 @@ export async function markAbsent(
   reason?: string
 ) {
   const db = getDb();
+  await assertNoApprovedLeave(employeeId, workDate);
   const locked = await isAttendanceLocked(employeeId, workDate);
   if (locked) {
     throw new Error(`لا يمكن تسجيل أو تعديل الغياب لتاريخ (${workDate}) لأن كشف راتب هذه الفترة معتمد أو مدفوع مسبقاً.`);
@@ -570,6 +564,7 @@ export async function updateOvertimeHours(
   otHours: number
 ) {
   const db = getDb();
+  await assertNoApprovedLeave(employeeId, workDate);
   const locked = await isAttendanceLocked(employeeId, workDate);
   if (locked) {
     throw new Error(`لا يمكن تسجيل العمل الإضافي لأن كشف راتب هذه الفترة معتمد أو مدفوع مسبقاً.`);
@@ -862,6 +857,9 @@ export async function createOrUpdateAttendance(
   }
 
   // 6. Leave link validation
+  if (!['PAID_LEAVE', 'UNPAID_LEAVE'].includes(data.attendanceType)) {
+    await assertNoApprovedLeave(data.employeeId, data.workDate);
+  }
   if (['PAID_LEAVE', 'UNPAID_LEAVE'].includes(data.attendanceType)) {
     if (!data.leaveId) {
       throw new Error('معرف الإجازة (LeaveID) مطلوب عند تسجيل حضور من نوع إجازة.');
@@ -1030,6 +1028,10 @@ export async function bulkMarkPresentForDate(
     }
 
     const existing = existingMap.get(emp.id);
+    if (await hasApprovedLeave(emp.id, workDate)) {
+      skippedCount++;
+      continue;
+    }
     if (onlyUnmarked && existing) {
       continue;
     }

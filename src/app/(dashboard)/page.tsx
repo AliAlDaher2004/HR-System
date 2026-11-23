@@ -1,271 +1,69 @@
-import React from 'react';
-import { getCurrentUser } from '@/lib/auth/session';
-import { redirect } from 'next/navigation';
-import { getDb, schema } from '@/db';
-import { eq, and, ne, gte, lte } from 'drizzle-orm';
-import { RBAC } from '@/lib/auth/rbac';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { Users, CalendarCheck, CalendarDays, Clock3, ArrowLeft, FileCheck2, ShieldCheck, Receipt, UserRoundCheck, Calendar } from 'lucide-react';
+import { getCurrentUser } from '@/lib/auth/session';
+import { RBAC } from '@/lib/auth/rbac';
+import { getDashboardSummary } from '@/lib/services/dashboard-service';
 import { getSystemSettings } from '@/lib/services/settings-service';
-import { calculateProbationEndDate } from '@/lib/services/employee-service';
 
 export default async function DashboardPage() {
-  const user = await getCurrentUser();
-  if (!user) redirect('/login');
-
-  const db = getDb();
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const currentMonthStr = todayStr.slice(0, 7);
-
-  // Parallelize core queries to run in a single concurrent network roundtrip
-  const [
-    activeEmployees,
-    todayAttendance,
-    allContracts,
-    pendingLeaves,
-    monthlyPayrolls,
-    settings,
-  ] = await Promise.all([
-    db.select().from(schema.employees).where(eq(schema.employees.status, 'ACTIVE')),
-    db.select().from(schema.attendance).where(eq(schema.attendance.workDate, todayStr)),
-    db.select().from(schema.contracts),
-    ['ADMIN', 'HR', 'ACCOUNTANT'].includes(user.role)
-      ? db.select().from(schema.leaveRequests).where(eq(schema.leaveRequests.status, 'PENDING'))
-      : Promise.resolve([]),
-    RBAC.canViewFinancials(user.role)
-      ? db.select().from(schema.payroll).where(
-          and(
-            eq(schema.payroll.periodStart, `${currentMonthStr}-01`),
-            ne(schema.payroll.status, 'CANCELLED')
-          )
-        )
-      : Promise.resolve([]),
-    getSystemSettings().catch(() => ({ currency: 'JOD' })),
-  ]);
-
-  // Compute employees due for contract signing in-memory without duplicate DB queries
-  const probationEndingEmployees: any[] = [];
-  for (const emp of activeEmployees) {
-    if (emp.employmentType === 'PROBATIONARY' || emp.probationStatus === 'IN_PROBATION' || emp.probationStatus === 'PROBATION_ENDED') {
-      const probationEnd = emp.probationEndDate || calculateProbationEndDate(emp.startDate);
-      if (todayStr >= probationEnd) {
-        const empContracts = allContracts.filter((c: any) => c.employeeId === emp.id);
-        const hasSignedPermanentContract = empContracts.some((c: any) => c.contractSigned === true && emp.employmentType === 'PERMANENT');
-        if (!hasSignedPermanentContract) {
-          const diffMs = new Date(todayStr).getTime() - new Date(probationEnd).getTime();
-          const daysPassed = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-          probationEndingEmployees.push({
-            id: emp.id,
-            employeeNo: emp.employeeNo,
-            name: emp.name,
-            department: emp.department,
-            jobTitle: emp.jobTitle,
-            startDate: emp.startDate,
-            probationEndDate: probationEnd,
-            daysPassedSinceProbationEnd: daysPassed,
-            contractSigned: false,
-          });
-        }
-      }
-    }
-  }
-
-  // 1. Employee statistics
-  const permanentCount = activeEmployees.filter((e: any) => e.employmentType === 'PERMANENT').length;
-  const probationaryCount = activeEmployees.filter((e: any) => e.employmentType === 'PROBATIONARY').length;
-  const dailyWorkerCount = activeEmployees.filter((e: any) => e.employmentType === 'DAILY_WORKER').length;
-  const unregisteredSSCount = activeEmployees.filter((e: any) => !e.socialSecurityRegistered).length;
-
-  // 2. Attendance stats for today
-  const presentOnTimeCount = todayAttendance.filter((a: any) => a.attendanceType === 'PRESENT' && (a.lateMinutes ?? 0) === 0).length;
-  const lateCount = todayAttendance.filter((a: any) => a.attendanceType === 'PRESENT' && (a.lateMinutes ?? 0) > 0).length;
-  const absentCount = todayAttendance.filter((a: any) => a.attendanceType === 'ABSENT' || a.attendanceType === 'UNEXCUSED_ABSENCE').length;
-  const earlyDepartureCount = todayAttendance.filter((a: any) => a.earlyDeparture).length;
-
-  // 3. Unsigned active contracts
-  const unsignedContractsCount = allContracts.filter((c: any) => !c.contractSigned).length;
-
-  // 4. Pending items
-  const pendingLeavesCount = pendingLeaves.length;
-
-  // 5. Payroll metrics
-  const monthlyPayrollCount = monthlyPayrolls.length;
-  const approvedPayrollCount = monthlyPayrolls.filter((p: any) => p.status === 'APPROVED' || p.status === 'PAID').length;
-
-  // 6. Company settings
-  const isPolicyConfirmed = settings?.payrollPolicyConfirmed ?? false;
-
-  return (
-    <div className="space-y-3 select-none text-xs">
-      {/* Windows 2000 System Welcome Header */}
-      <div className="win-raised p-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#ECE9D8]">
-        <div>
-          <div className="flex items-center gap-1.5 font-bold text-black text-sm">
-            <span>💼</span>
-            <span>نظام إدارة الموارد البشرية والرواتب - لوحة القيادة المركزية</span>
-          </div>
-          <div className="text-[11px] text-[#505050] mt-0.5">
-            المستخدم: <strong className="text-black">{user.fullName}</strong> | الصلاحية: <strong>{user.role}</strong> | التاريخ: <strong>{todayStr}</strong>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <Link href="/attendance" className="win-btn text-xs font-bold px-2.5 py-1 text-emerald-800">
-            ⏱ تسجيل حضور اليوم
-          </Link>
-          <Link href="/payroll" className="win-btn text-xs font-bold px-2.5 py-1 text-[#0A246A]">
-            💵 مسيرات الرواتب
-          </Link>
-        </div>
-      </div>
-
-      {/* Policy Alert if not confirmed */}
-      {user.role === 'ADMIN' && !isPolicyConfirmed && (
-        <div className="win-sunken p-2 bg-amber-50 border border-amber-400 text-amber-950 flex items-center justify-between">
-          <span>⚠ تنبيه: لم يتم تأكيد سياسة الرواتب والأجور في الإعدادات حتى الآن. لا يمكن اعتماد كشوف الرواتب.</span>
-          <Link href="/settings" className="win-btn text-[11px] px-2 py-0.5 font-bold text-amber-900">
-            تأكيد السياسة الآن
-          </Link>
-        </div>
-      )}
-
-      {/* Probation End Notification Banner */}
-      {probationEndingEmployees.length > 0 && (
-        <div className="win-sunken p-2.5 bg-blue-50 border border-blue-500 text-blue-950 space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 font-bold text-sm text-blue-900">
-              <span>📜</span>
-              <span>إشعار العقود: موظفون انتهت فترة تجربتهم (3 أشهر) ومستحقون لتوقيع العقود الدائمة ({probationEndingEmployees.length})</span>
-            </div>
-            <Link href="/employees" className="win-btn text-xs font-bold px-2.5 py-1 text-blue-900">
-              إدارة الموظفين وتوقيع العقود
-            </Link>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-right border-collapse bg-white border border-[#808080]">
-              <thead>
-                <tr className="bg-[#ECE9D8] font-bold border-b border-[#808080]">
-                  <th className="p-1.5 border-r border-[#808080]">الرقم الوظيفي</th>
-                  <th className="p-1.5 border-r border-[#808080]">اسم الموظف</th>
-                  <th className="p-1.5 border-r border-[#808080]">القسم</th>
-                  <th className="p-1.5 border-r border-[#808080]">تاريخ المباشرة</th>
-                  <th className="p-1.5 border-r border-[#808080]">تاريخ انتهاء 3 أشهر</th>
-                  <th className="p-1.5">الحالة والإجراء</th>
-                </tr>
-              </thead>
-              <tbody>
-                {probationEndingEmployees.map((emp: any) => (
-                  <tr key={emp.id} className="border-b border-slate-200 hover:bg-blue-50">
-                    <td className="p-1.5 font-mono font-bold border-r border-slate-200">{emp.employeeNo}</td>
-                    <td className="p-1.5 font-bold border-r border-slate-200">{emp.name}</td>
-                    <td className="p-1.5 border-r border-slate-200">{emp.department}</td>
-                    <td className="p-1.5 font-mono border-r border-slate-200">{emp.startDate}</td>
-                    <td className="p-1.5 font-mono font-bold text-rose-700 border-r border-slate-200">{emp.probationEndDate}</td>
-                    <td className="p-1.5 flex items-center gap-2">
-                      <span className="bg-amber-100 text-amber-900 px-1.5 py-0.5 font-bold rounded border border-amber-300">
-                        انتهت التجربة منذ {emp.daysPassedSinceProbationEnd} يوم
-                      </span>
-                      <Link href={`/employees?employeeId=${emp.id}`} className="win-btn text-[11px] font-bold px-2 py-0.5 text-emerald-800">
-                        تثبيت الموظف وتوقيع العقد
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* KPI Tiles Section (Windows 2000 Sunken Metric Panels) */}
-      <div className="win-raised p-2 bg-[#ECE9D8]">
-        <div className="text-[11px] font-bold text-black mb-1.5 flex items-center gap-1">
-          <span>📊</span>
-          <span>مؤشرات الحضور اليومية ({todayStr})</span>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div className="win-sunken bg-white p-2 text-center border-r-2 border-emerald-600">
-            <div className="text-[11px] text-emerald-800">حاضر في الموعد</div>
-            <div className="text-xl font-bold font-mono text-emerald-700">{presentOnTimeCount}</div>
-            <div className="text-[10px] text-slate-500">0 دقيقة تأخير</div>
-          </div>
-
-          <div className="win-sunken bg-white p-2 text-center border-r-2 border-amber-500">
-            <div className="text-[11px] text-amber-800">متأخرون عن الموعد</div>
-            <div className="text-xl font-bold font-mono text-amber-700">{lateCount}</div>
-            <div className="text-[10px] text-slate-500">تم احتساب دقائق التأخير</div>
-          </div>
-
-          <div className="win-sunken bg-white p-2 text-center border-r-2 border-rose-600">
-            <div className="text-[11px] text-rose-800">غياب كامل</div>
-            <div className="text-xl font-bold font-mono text-rose-700">{absentCount}</div>
-            <div className="text-[10px] text-slate-500">يوم غياب غير مدفوع</div>
-          </div>
-
-          <div className="win-sunken bg-white p-2 text-center border-r-2 border-blue-600">
-            <div className="text-[11px] text-blue-800">مغادرة مبكرة</div>
-            <div className="text-xl font-bold font-mono text-blue-700">{earlyDepartureCount}</div>
-            <div className="text-[10px] text-slate-500">تم تسجيل الانصراف المبكر</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Personnel & Compliance KPIs */}
-      <div className="win-raised p-2 bg-[#ECE9D8]">
-        <div className="text-[11px] font-bold text-black mb-1.5 flex items-center gap-1">
-          <span>👥</span>
-          <span>مؤشرات الكادر الوظيفي والامتثال التعاقدي</span>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div className="win-sunken bg-white p-2 text-center border-r-2 border-[#0A246A]">
-            <div className="text-[11px] text-[#0A246A]">موظفون مثبتون (دائمون)</div>
-            <div className="text-xl font-bold font-mono text-black">{permanentCount}</div>
-            <div className="text-[10px] text-slate-500">عقود ورواتب شهرية</div>
-          </div>
-
-          <div className="win-sunken bg-white p-2 text-center border-r-2 border-amber-600">
-            <div className="text-[11px] text-amber-800">عمال مياومة (مؤقتون)</div>
-            <div className="text-xl font-bold font-mono text-amber-900">{dailyWorkerCount}</div>
-            <div className="text-[10px] text-slate-500">احتساب حسب أيام العمل</div>
-          </div>
-
-          <div className="win-sunken bg-white p-2 text-center border-r-2 border-rose-500">
-            <div className="text-[11px] text-rose-800">غير مسجلين في الضمان</div>
-            <div className="text-xl font-bold font-mono text-rose-700">{unregisteredSSCount}</div>
-            <div className="text-[10px] text-slate-500">بحاجة لاستكمال التسجيل</div>
-          </div>
-
-          <div className="win-sunken bg-white p-2 text-center border-r-2 border-purple-600">
-            <div className="text-[11px] text-purple-800">عقود غير موقعة</div>
-            <div className="text-xl font-bold font-mono text-purple-700">{unsignedContractsCount}</div>
-            <div className="text-[10px] text-slate-500">عقود نشطة بانتظار التوقيع</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Quick Launchpad */}
-      <div className="win-raised p-2 bg-[#ECE9D8]">
-        <div className="text-[11px] font-bold text-black mb-1.5">اختصارات المهام السريعة</div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <Link href="/attendance" className="win-btn p-2 text-center font-bold text-xs flex flex-col items-center gap-1">
-            <span className="text-base">⏱</span>
-            <span>جدول الحضور اليومي السريع</span>
-          </Link>
-          <Link href="/employees" className="win-btn p-2 text-center font-bold text-xs flex flex-col items-center gap-1">
-            <span className="text-base">👤</span>
-            <span>دليل الموظفين وعقودهم</span>
-          </Link>
-          <Link href="/payroll" className="win-btn p-2 text-center font-bold text-xs flex flex-col items-center gap-1">
-            <span className="text-base">💵</span>
-            <span>مسيرات الرواتب للشهر الحالي</span>
-          </Link>
-          <Link href="/settings" className="win-btn p-2 text-center font-bold text-xs flex flex-col items-center gap-1">
-            <span className="text-base">⚙</span>
-            <span>مواعيد الدوام وسعر خصم الدقيقة</span>
-          </Link>
-        </div>
-      </div>
+  const user = await getCurrentUser(); if (!user) redirect('/login');
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Amman', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const [stats, settings] = await Promise.all([getDashboardSummary(user, today), user.role === 'ADMIN' ? getSystemSettings() : Promise.resolve(null)]);
+  const missing = Math.max(0, stats.active - stats.marked);
+  const dateLabel = new Intl.DateTimeFormat('ar-JO', { timeZone: 'Asia/Amman', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+  const metrics = [
+    { label: 'إجمالي الموظفين', value: stats.active, detail: 'موظفون نشطون', icon: Users, color: 'bg-blue-50 text-blue-600' },
+    { label: 'الحاضرون اليوم', value: stats.present, detail: `${stats.late} متأخر عن الموعد`, icon: UserRoundCheck, color: 'bg-emerald-50 text-emerald-600' },
+    { label: 'في إجازة اليوم', value: stats.leave, detail: 'سنوية ومرضية وبدون أجر', icon: CalendarDays, color: 'bg-violet-50 text-violet-600' },
+    { label: 'بانتظار تسجيل الحضور', value: missing, detail: 'استكمل سجل اليوم', icon: Clock3, color: 'bg-amber-50 text-amber-600' },
+  ];
+  const distribution = [
+    { label: 'حاضر في الموعد', value: Math.max(0, stats.present - stats.late), color: 'bg-emerald-500' },
+    { label: 'متأخر', value: stats.late, color: 'bg-amber-400' },
+    { label: 'غياب', value: stats.absent, color: 'bg-rose-400' },
+    { label: 'إجازة', value: stats.leave, color: 'bg-violet-400' },
+    { label: 'غير مسجل', value: missing, color: 'bg-slate-200' },
+  ];
+  const tasks = [
+    { label: 'عقود بانتظار التوقيع', count: stats.unsigned, href: '/employees', icon: FileCheck2, color: 'text-blue-600 bg-blue-50' },
+    { label: 'موظفون بحاجة لاستكمال الضمان', count: stats.unregistered, href: '/employees', icon: ShieldCheck, color: 'text-amber-600 bg-amber-50' },
+    { label: 'فترات تجربة تحتاج المراجعة', count: stats.probationDue, href: '/employees', icon: Users, color: 'text-violet-600 bg-violet-50' },
+    { label: 'طلبات إجازة بانتظار الاعتماد', count: stats.pendingLeaves, href: '/leave', icon: CalendarDays, color: 'text-emerald-600 bg-emerald-50' },
+  ].filter(item => item.href !== '/leave' || ['ADMIN', 'HR', 'ACCOUNTANT'].includes(user.role));
+  return <div className="space-y-7">
+    <div className="flex flex-wrap items-end justify-between gap-5">
+      <div><div className="mb-2 flex items-center gap-2 text-xs text-slate-400"><Calendar size={14} />{dateLabel}</div>
+        <h1 className="page-heading">نظرة عامة</h1><p className="page-description">أهلًا {user.fullName.split(' ')[0]}، إليك ملخص شؤون الموظفين لهذا اليوم.</p></div>
+      <Link href="/attendance" prefetch={false} className="inline-flex items-center gap-2 rounded-xl bg-[#2169A6] px-5 py-3 text-sm font-semibold text-white hover:bg-[#195687]"><CalendarCheck size={18} />تسجيل حضور اليوم<ArrowLeft size={16} /></Link>
     </div>
-  );
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 sm:gap-5">{metrics.map(item => {
+      const Icon = item.icon;
+      return <div key={item.label} className="surface-card p-4 sm:p-5"><div className="flex items-center justify-between gap-2"><span className="text-xs font-medium text-slate-500">{item.label}</span><span className={`rounded-lg p-2.5 ${item.color}`}><Icon size={19} strokeWidth={1.7} /></span></div>
+        <p className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{item.value}</p><p className="mt-2 text-xs text-slate-400">{item.detail}</p></div>;
+    })}</div>
+    <div className="grid gap-5 xl:grid-cols-5">
+      <section className="surface-card p-5 sm:p-6 xl:col-span-3">
+        <div className="flex items-center justify-between"><div><h2 className="text-base font-semibold text-slate-900">ملخص الحضور</h2><p className="mt-1 text-xs text-slate-400">حالة الموظفين المسجلة لهذا اليوم</p></div><Link href="/attendance" prefetch={false} className="flex items-center gap-1 text-xs font-medium text-[#2169A6]">عرض السجل<ArrowLeft size={14} /></Link></div>
+        <div className="my-7 flex items-end gap-2"><strong className="text-5xl font-bold tracking-tight text-slate-900">{stats.active ? Math.round(stats.present / stats.active * 100) : 0}<span className="text-2xl">%</span></strong><span className="mb-1 text-sm text-slate-400">نسبة الحضور اليوم</span></div>
+        <div className="flex h-3 overflow-hidden rounded-full bg-slate-100" aria-label="توزيع حالات الحضور">{distribution.filter(item => item.value > 0).map(item => <div key={item.label} title={`${item.label}: ${item.value}`} className={item.color} style={{ width: `${item.value / Math.max(1, distribution.reduce((sum, d) => sum + d.value, 0)) * 100}%` }} />)}</div>
+        <div className="mt-6 grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3">{distribution.map(item => <div key={item.label} className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${item.color}`} /><span className="text-xs text-slate-500">{item.label}</span><strong className="mr-auto text-sm text-slate-800">{item.value}</strong></div>)}</div>
+        <div className="mt-7 flex flex-wrap gap-x-6 gap-y-2 border-t border-slate-100 pt-4 text-xs text-slate-400"><span>مثبتون <strong className="mr-1 text-slate-700">{stats.permanent}</strong></span><span>تحت التجربة <strong className="mr-1 text-slate-700">{stats.probationary}</strong></span><span>عمال مياومة <strong className="mr-1 text-slate-700">{stats.daily}</strong></span></div>
+      </section>
+      <section className="surface-card p-5 sm:p-6 xl:col-span-2"><h2 className="text-base font-semibold text-slate-900">بحاجة إلى متابعتك</h2><p className="mt-1 text-xs text-slate-400">مهام وبيانات لاستكمال إجراءات الموظفين</p>
+        <div className="mt-4 divide-y divide-slate-100">{tasks.map(item => {
+          const Icon = item.icon;
+          return <Link key={item.label} href={item.href} prefetch={false} className="flex items-center gap-3 py-4 hover:text-[#2169A6]"><span className={`rounded-lg p-2 ${item.color}`}><Icon size={17} /></span><span className="text-xs text-slate-600">{item.label}</span><strong className="mr-auto rounded-md bg-slate-50 px-2 py-1 text-xs text-slate-700">{item.count}</strong><ArrowLeft size={13} className="text-slate-300" /></Link>;
+        })}</div>
+      </section>
+    </div>
+    {user.role === 'ADMIN' && !settings?.payrollPolicyConfirmed && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-800"><span>سياسة الرواتب بانتظار التأكيد قبل اعتماد الكشوف.</span><Link href="/settings" prefetch={false} className="font-semibold underline">مراجعة الإعدادات</Link></div>}
+    <section><h2 className="mb-4 text-base font-semibold text-slate-900">ابدأ مهمة</h2><div className="grid gap-4 md:grid-cols-3">
+      {[
+        { title: 'إدارة الموظفين', description: 'الملفات والعقود والبيانات الوظيفية', href: '/employees', icon: Users, show: true },
+        { title: 'الإجازات والأرصدة', description: 'ترصيد الإجازات ومتابعة الطلبات', href: '/leave', icon: CalendarDays, show: ['ADMIN', 'HR', 'ACCOUNTANT'].includes(user.role) },
+        { title: 'مسيرات الرواتب', description: `${stats.payrolls} كشفًا هذا الشهر · ${stats.approvedPayrolls} معتمدًا أو مدفوعًا`, href: '/payroll', icon: Receipt, show: RBAC.canViewFinancials(user.role) },
+      ].filter(item => item.show).map(item => { const Icon = item.icon; return <Link key={item.href} href={item.href} prefetch={false} className="surface-card flex items-center gap-4 p-5 hover:border-blue-200"><span className="rounded-xl bg-slate-50 p-3 text-[#2169A6]"><Icon size={21} strokeWidth={1.7} /></span><div><h3 className="text-sm font-semibold text-slate-800">{item.title}</h3><p className="mt-1 text-xs text-slate-400">{item.description}</p></div><ArrowLeft size={17} className="mr-auto text-slate-300" /></Link>; })}
+    </div></section>
+  </div>;
 }

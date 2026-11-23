@@ -586,7 +586,7 @@ export default async function PayrollPage({
                             buttonVariant="icon"
                           />
                         )}
-                        {['ADMIN', 'HR', 'ACCOUNTANT', 'SUPERVISOR'].includes(user.role) && (
+                        {(p.status === 'DRAFT' || p.status === 'CANCELLED') && ['ADMIN', 'HR', 'ACCOUNTANT', 'SUPERVISOR'].includes(user.role) && (
                           <DeletePayrollModal
                             payrollId={p.id}
                             employeeName={p.employeeName}
