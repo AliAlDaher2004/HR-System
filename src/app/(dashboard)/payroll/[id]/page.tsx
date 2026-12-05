@@ -18,6 +18,8 @@ import { revalidatePath } from 'next/cache';
 import { ConfirmPaymentModal } from '@/components/payroll/ConfirmPaymentModal';
 import { EditPayrollDraftModal } from '@/components/payroll/EditPayrollDraftModal';
 import { DeletePayrollModal } from '@/components/payroll/DeletePayrollModal';
+import { UnapprovePayrollModal } from '@/components/payroll/UnapprovePayrollModal';
+import { unapprovePayrollAction } from '../actions';
 import { formatDurationArabic } from '@/lib/services/attendance-service';
 
 export default async function PayrollDetailPage({
@@ -252,6 +254,8 @@ export default async function PayrollDetailPage({
 
           {isApproved && (
             <>
+              {user.role === 'ADMIN' && <UnapprovePayrollModal payrollId={payrollId} employeeName={payroll.employeeName}
+                monthPeriod={payroll.periodStart.slice(0, 7)} unapproveAction={unapprovePayrollAction} />}
               <ConfirmPaymentModal
                 payrollId={payrollId}
                 employeeName={payroll.employeeName}

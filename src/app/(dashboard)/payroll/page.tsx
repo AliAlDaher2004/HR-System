@@ -14,6 +14,8 @@ import { EditPayrollDraftModal } from '@/components/payroll/EditPayrollDraftModa
 import { DeletePayrollModal } from '@/components/payroll/DeletePayrollModal';
 import { PayrollSummaryCards } from '@/components/payroll/PayrollSummaryCards';
 import { SaveMonthlyStatementModal } from '@/components/payroll/SaveMonthlyStatementModal';
+import { UnapprovePayrollModal } from '@/components/payroll/UnapprovePayrollModal';
+import { unapprovePayrollAction } from './actions';
 
 export default async function PayrollPage({
   searchParams,
@@ -579,6 +581,10 @@ export default async function PayrollPage({
                         >
                           👁️ عرض
                         </Link>
+                        {p.status === 'APPROVED' && user.role === 'ADMIN' && (
+                          <UnapprovePayrollModal payrollId={p.id} employeeName={p.employeeName}
+                            monthPeriod={p.periodStart.slice(0, 7)} unapproveAction={unapprovePayrollAction} />
+                        )}
                         {p.status === 'DRAFT' && (
                           <EditPayrollDraftModal
                             payroll={p}

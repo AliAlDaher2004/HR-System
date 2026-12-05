@@ -1249,6 +1249,33 @@ export async function approvePayroll(actor: UserSession, payrollId: string) {
   return approved;
 }
 
+export async function unapprovePayroll(actor: UserSession, payrollId: string, reason: string) {
+  assertCanApprovePayroll(actor);
+  const explanation = typeof reason === 'string' ? reason.trim() : '';
+  if (explanation.length < 3 || explanation.length > 1000) throw new Error('أدخل سبب فك الاعتماد (من 3 إلى 1000 حرف).');
+
+  return getDb().transaction(async (tx: any) => {
+    const [record] = await tx.select().from(schema.payroll).where(eq(schema.payroll.id, payrollId)).for('update');
+    if (!record) throw new Error('كشف الراتب غير موجود.');
+    if (record.status !== 'APPROVED' || record.paidAt) throw new Error('فك الاعتماد متاح للكشوف المعتمدة وغير المدفوعة فقط.');
+    const [paidRepayment] = await tx.select({ id: schema.repayments.id }).from(schema.repayments)
+      .where(and(eq(schema.repayments.payrollId, payrollId), eq(schema.repayments.status, 'PAID'))).limit(1);
+    if (paidRepayment) throw new Error('لا يمكن فك الاعتماد لوجود سداد سلفة مدفوع مرتبط بالكشف.');
+
+    const [draft] = await tx.update(schema.payroll).set({
+      status: 'DRAFT', netPay: null, calculationSnapshot: null, approvedBy: null, approvedAt: null,
+      paymentMethod: null, paymentReference: null, updatedBy: actor.id, updatedAt: new Date(),
+    }).where(and(eq(schema.payroll.id, payrollId), eq(schema.payroll.status, 'APPROVED'))).returning();
+    if (!draft) throw new Error('تغيّرت حالة الكشف. حدّث الصفحة وأعد المحاولة.');
+    await logAuditEvent({ actor, tableName: 'payroll', recordId: payrollId, action: 'UNAPPROVE_PAYROLL',
+      oldStatus: 'APPROVED', newStatus: 'DRAFT', metadata: { reason: explanation, employeeId: record.employeeId,
+        periodStart: record.periodStart, periodEnd: record.periodEnd, previousNetPay: record.netPay,
+        previousApprovedBy: record.approvedBy, previousApprovedAt: record.approvedAt,
+        previousCalculationSnapshot: record.calculationSnapshot } }, tx);
+    return draft;
+  });
+}
+
 export async function confirmPayrollPayment(
   actor: UserSession,
   data: {
@@ -1279,8 +1306,9 @@ export async function confirmPayrollPayment(
       updatedBy: actor.id,
       updatedAt: new Date(),
     })
-    .where(eq(schema.payroll.id, data.payrollId))
+    .where(and(eq(schema.payroll.id, data.payrollId), eq(schema.payroll.status, 'APPROVED')))
     .returning();
+  if (!paid) throw new Error('تغيّرت حالة الكشف؛ تأكيد الدفع متاح للكشوف المعتمدة فقط.');
 
   await logAuditEvent({
     actor,
