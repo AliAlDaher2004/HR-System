@@ -391,6 +391,7 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
 
     // 4. Check monthly adjustment sheet for 2026-11:
     // Emp 2 should automatically have loanDeduction = 50 in 2026-11
+    await markPresent(adminUser, emp2.id, '2026-11-01');
     const sheetData11 = await getMonthlyPayrollAdjustmentSheet(adminUser, '2026-11');
     const rowEmp2 = sheetData11.rows.find((r) => r.employeeId === emp2.id);
     expect(rowEmp2).toBeDefined();
@@ -407,6 +408,8 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
 
     // 6. Next month 2026-12:
     // Emp 2 should have 0 loan deduction because the 50 JOD was fully repaid!
+    await markPresent(adminUser, emp2.id, '2026-12-01');
+    await markPresent(adminUser, testEmpId, '2026-12-01');
     const sheetData12 = await getMonthlyPayrollAdjustmentSheet(adminUser, '2026-12');
     const rowEmp2Month12 = sheetData12.rows.find((r) => r.employeeId === emp2.id);
     expect(rowEmp2Month12).toBeDefined();
@@ -418,7 +421,7 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     expect(rowEmp1Month12?.loanDeduction).toBe(100);
   });
 
-  it('7. should allow retroactive loan entry for archived (TERMINATED) employees and include them in adjustment sheets and payroll deductions', async () => {
+  it('7. keeps retroactive loans for archived employees without including them in payroll until their service month has attendance', async () => {
     // 1. Create an archived (TERMINATED) employee
     const archEmp = await createEmployee(adminUser, {
       employeeNo: 'ARCH-LOAN-01',
@@ -472,6 +475,10 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     expect(loans.length).toBe(1);
     expect(loans[0].employeeId).toBe(archEmp.id);
     expect(parseFloat(loans[0].amount)).toBe(60);
+
+    const beforeAttendance = await getMonthlyPayrollAdjustmentSheet(adminUser, '2026-09');
+    expect(beforeAttendance.rows.find(row => row.employeeId === archEmp.id)).toBeUndefined();
+    await db.insert(schema.attendance).values({ employeeId: archEmp.id, workDate: '2026-09-15', attendanceType: 'PRESENT' });
 
     // 4. Verify archived employee appears in monthly adjustment sheet for 2026-09
     const sheet09 = await getMonthlyPayrollAdjustmentSheet(adminUser, '2026-09');

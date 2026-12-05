@@ -23,6 +23,7 @@ beforeAll(async () => {
   [employee] = await db.insert(schema.employees).values({ employeeNo: 'HISTORY-1', name: 'Synthetic employee', department: 'Tests', jobTitle: 'Test',
     startDate: '2026-01-01', socialSecurityRegistered: true, socialSecurityRegistrationDate: '2026-11-01' }).returning();
   await db.insert(schema.contracts).values({ employeeId: employee.id, startDate: '2026-01-01', monthlyBasic: '600.000', monthlyAllowances: '0.000', unpaidDayRate: '20.000', otRate: '5.000', contractSigned: true, contractSignedDate: '2026-01-01' });
+  await db.insert(schema.attendance).values({ employeeId: employee.id, workDate: '2026-10-01', attendanceType: 'PRESENT' });
 });
 
 describe('Historical payroll stability', () => {

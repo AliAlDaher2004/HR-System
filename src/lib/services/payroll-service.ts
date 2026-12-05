@@ -1,10 +1,11 @@
 import { getDb, schema } from '../../db';
-import { eq, and, or, sql, desc, asc, gte, lte } from 'drizzle-orm';
+import { eq, and, sql, desc, asc, gte, lte } from 'drizzle-orm';
 import { UserSession, RBAC, AuthorizationError, requireRole, assertCanApprovePayroll, assertCanViewFinancials } from '../auth/rbac';
 import { logAuditEvent } from '../auth/audit';
 import { getSystemSettings } from './settings-service';
 import { getPayableAttendanceDays } from '../utils/leave';
 import { socialSecurityApplies } from '../utils/social-security';
+import { payrollEmployeeEligibility } from './payroll-eligibility';
 
 export interface NetCalculationResult {
   employmentType?: 'PERMANENT' | 'PROBATIONARY' | 'DAILY_WORKER';
@@ -324,7 +325,7 @@ export async function getPayrolls(
   .from(schema.payroll)
   .innerJoin(schema.employees, eq(schema.payroll.employeeId, schema.employees.id));
 
-  const conditions = [];
+  const conditions = [payrollEmployeeEligibility(schema.payroll.periodStart, schema.payroll.periodEnd)];
   if (filters?.employeeId) conditions.push(eq(schema.payroll.employeeId, filters.employeeId));
   if (filters?.status) conditions.push(eq(schema.payroll.status, filters.status));
   if (filters?.employmentType && filters.employmentType !== 'ALL') {
@@ -1345,20 +1346,8 @@ export async function generateBulkPayrollDrafts(
   const lastDay = new Date(Date.UTC(data.year, data.month, 0)).getUTCDate();
   const periodEnd = `${data.year}-${paddedMonth}-${String(lastDay).padStart(2, '0')}`;
 
-  const targetMonthStr = `${data.year}-${paddedMonth}`;
-  const eligibleEmployees = await db
-    .select()
-    .from(schema.employees)
-    .where(
-      or(
-        and(
-          lte(schema.employees.startDate, periodEnd),
-          sql`(${schema.employees.endDate} IS NULL OR ${schema.employees.endDate} >= ${periodStart})`,
-          sql`(${schema.employees.status} = 'ACTIVE' OR (${schema.employees.endDate} IS NOT NULL AND ${schema.employees.endDate} >= ${periodStart}))`
-        ),
-        sql`${schema.employees.id} IN (SELECT employee_id FROM loans WHERE status = 'DISBURSED' AND (start_month IS NULL OR start_month <= ${targetMonthStr}))`
-      )
-    );
+  const eligibleEmployees = await db.select().from(schema.employees)
+    .where(payrollEmployeeEligibility(periodStart, periodEnd));
 
   let successCount = 0;
   let skippedCount = 0;
@@ -1649,28 +1638,13 @@ export async function approveBulkPayrollForMonth(
   const db = getDb();
   const start = `${month}-01`;
 
-  let drafts: any[] = [];
-  if (employmentType) {
-    const results = await db
-      .select({ payroll: schema.payroll })
-      .from(schema.payroll)
-      .innerJoin(schema.employees, eq(schema.payroll.employeeId, schema.employees.id))
-      .where(
-        and(
-          eq(schema.payroll.periodStart, start),
-          eq(schema.payroll.status, 'DRAFT'),
-          eq(schema.employees.employmentType, employmentType)
-        )
-      );
-    drafts = results.map((r: any) => r.payroll);
-  } else {
-    drafts = await db.select().from(schema.payroll).where(
-      and(
-        eq(schema.payroll.periodStart, start),
-        eq(schema.payroll.status, 'DRAFT')
-      )
-    );
-  }
+  const conditions = [eq(schema.payroll.periodStart, start), eq(schema.payroll.status, 'DRAFT'),
+    payrollEmployeeEligibility(schema.payroll.periodStart, schema.payroll.periodEnd)];
+  if (employmentType) conditions.push(eq(schema.employees.employmentType, employmentType));
+  const results = await db.select({ payroll: schema.payroll }).from(schema.payroll)
+    .innerJoin(schema.employees, eq(schema.payroll.employeeId, schema.employees.id))
+    .where(and(...conditions));
+  const drafts = results.map((row: any) => row.payroll);
 
   let approvedCount = 0;
   const errors: string[] = [];
@@ -1791,20 +1765,8 @@ export async function getMonthlyPayrollAdjustmentSheet(
   const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
   const periodEnd = `${month}-${String(lastDay).padStart(2, '0')}`;
 
-  const eligibleEmployees = await db
-    .select()
-    .from(schema.employees)
-    .where(
-      or(
-        and(
-          lte(schema.employees.startDate, periodEnd),
-          sql`(${schema.employees.endDate} IS NULL OR ${schema.employees.endDate} >= ${periodStart})`,
-          sql`(${schema.employees.status} = 'ACTIVE' OR (${schema.employees.endDate} IS NOT NULL AND ${schema.employees.endDate} >= ${periodStart}))`
-        ),
-        sql`${schema.employees.id} IN (SELECT employee_id FROM payroll WHERE period_start = ${periodStart} AND status != 'CANCELLED')`,
-        sql`${schema.employees.id} IN (SELECT employee_id FROM loans WHERE status = 'DISBURSED' AND (start_month IS NULL OR start_month <= ${month}))`
-      )
-    )
+  const eligibleEmployees = await db.select().from(schema.employees)
+    .where(payrollEmployeeEligibility(periodStart, periodEnd))
     .orderBy(schema.employees.employeeNo);
 
   const existingPayrolls = await db
@@ -2106,12 +2068,17 @@ export async function saveMonthlyPayrollAdjustments(
   const year = parseInt(yearStr, 10);
   const monthNum = parseInt(monthStr, 10);
   const periodStart = `${month}-01`;
+  const periodEnd = `${month}-${String(new Date(Date.UTC(year, monthNum, 0)).getUTCDate()).padStart(2, '0')}`;
+  const eligible = await db.select({ id: schema.employees.id }).from(schema.employees)
+    .where(payrollEmployeeEligibility(periodStart, periodEnd));
+  const eligibleIds = new Set(eligible.map((employee: any) => employee.id));
 
   let savedCount = 0;
   let approvedCount = 0;
   const errors: string[] = [];
 
   for (const item of adjustments) {
+    if (!eligibleIds.has(item.employeeId)) continue;
     const basicEarned = item.basicEarned !== undefined ? Number(item.basicEarned) : undefined;
     const allowancesEarned = item.allowancesEarned !== undefined ? Number(item.allowancesEarned) : undefined;
     const delivery = item.deliveryAllowance !== undefined ? Number(item.deliveryAllowance) : 0;

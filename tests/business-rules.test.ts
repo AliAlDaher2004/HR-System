@@ -938,7 +938,10 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
         dailyRate: 35,
       });
 
-      // Run bulk generation for 2026-11
+      await markPresent(adminUser, emp1.id, '2026-11-01');
+      await markPresent(adminUser, emp2.id, '2026-11-01');
+
+      // Run bulk generation for employees who worked in 2026-11
       const res1 = await generateBulkPayrollDrafts(adminUser, { year: 2026, month: 11 });
       expect(res1.totalActiveCount).toBeGreaterThanOrEqual(2);
       expect(res1.successCount).toBeGreaterThanOrEqual(2);
@@ -1054,6 +1057,7 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
         otRate: 5,
       });
 
+      await markPresent(adminUser, emp.id, '2026-11-01');
       await createPayrollDraft(adminUser, {
         employeeId: emp.id,
         year: 2026,
@@ -1246,6 +1250,7 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
         dailyRate: 25,
       });
 
+      await markPresent(adminUser, emp1.id, '2026-11-01');
       const draft1 = await createPayrollDraft(adminUser, {
         employeeId: emp1.id,
         year: 2026,

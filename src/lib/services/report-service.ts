@@ -2,6 +2,7 @@ import { getDb, schema } from '../../db';
 import { eq, and, sql, desc, gte, lte } from 'drizzle-orm';
 import { UserSession, RBAC, AuthorizationError, assertCanViewFinancials } from '../auth/rbac';
 import { resolvePayrollCalculation } from './payroll-service';
+import { payrollEmployeeEligibility } from './payroll-eligibility';
 
 export function convertToCSV(headers: string[], rows: (string | number)[][]): string {
   const headerLine = headers.map((h) => `"${h.replace(/"/g, '""')}"`).join(',');
@@ -84,7 +85,7 @@ export async function getPayrollRegisterReport(actor: UserSession, month: string
   })
   .from(schema.payroll)
   .innerJoin(schema.employees, eq(schema.payroll.employeeId, schema.employees.id))
-  .where(eq(schema.payroll.periodStart, startDate))
+  .where(and(eq(schema.payroll.periodStart, startDate), payrollEmployeeEligibility(schema.payroll.periodStart, schema.payroll.periodEnd)))
   .orderBy(schema.employees.employeeNo);
 
   return rows.map((r: any) => {
