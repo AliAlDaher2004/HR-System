@@ -6,50 +6,14 @@ import { getSystemSettings } from './settings-service';
 import { getPayableAttendanceDays } from '../utils/leave';
 import { socialSecurityApplies } from '../utils/social-security';
 import { payrollEmployeeEligibility } from './payroll-eligibility';
-
-export interface NetCalculationResult {
-  employmentType?: 'PERMANENT' | 'PROBATIONARY' | 'DAILY_WORKER';
-  workedDays: number;
-  dailyRate: number;
-  dailyEarnings: number;
-  basicEarned: number;
-  allowancesEarned: number;
-  deliveryAllowance: number;
-  gratuities: number;
-  otHours: number;
-  otRate: number;
-  otTotal: number;
-  unpaidDays: number;
-  unpaidDayRate: number;
-  unpaidDeduction: number;
-  lateMinutes: number;
-  lateDeduction: number;
-  earlyDepartureMinutes: number;
-  earlyDepartureDeduction: number;
-  socialSecurityDeduction: number;
-  otherAdditions: number;
-  otherDeductions: number;
-  loanDeduction: number;
-  grossPay: number;
-  totalDeductions: number;
-  netPreview: number;
-}
-
-export function isLegacyOtRate(rate: number): boolean {
-  if (!rate || rate <= 0) return true;
-  if (rate === 2.5) return true;
-  if (Math.abs(rate - 1.813) < 0.005) return true;
-  if (Math.abs(rate - 1.812) < 0.005) return true;
-  return false;
-}
+import { computeNetPayroll, isLegacyOtRate, type NetCalculationResult } from '../utils/payroll-calculation';
+export { computeNetPayroll, isLegacyOtRate, type NetCalculationResult } from '../utils/payroll-calculation';
+import { attendanceEarningsBasis, attendanceBasic, type PayrollEarningsBasis } from '../utils/payroll-earnings';
 
 /**
- * Calculates payable service days for an employee during a payroll month,
- * enforcing the business rule:
- * For any Friday (weekly rest day) to be paid, the employee must have worked
- * at least 6 workdays (Saturday through Thursday) in the work cycle leading to that Friday.
- * If a new employee starts mid-month or towards the end of the month with fewer than 6 workdays
- * prior to a Friday, that Friday is UNPAID (excluded from basic salary days).
+ * Legacy calendar proration retained for partial-month transportation allowances.
+ * Monthly basic pay uses attendanceEarningsBasis and its fourteen-actual-day rule.
+ * These calendar workdays must never be used as the actual attendance threshold.
  */
 export function calculatePayableServiceDays(
   startDateStr: string,
@@ -131,115 +95,6 @@ export function calculatePayableServiceDays(
   };
 }
 
-export function computeNetPayroll(values: {
-  employmentType?: 'PERMANENT' | 'PROBATIONARY' | 'DAILY_WORKER';
-  workedDays?: number;
-  dailyRate?: number;
-  basicEarned?: number;
-  allowancesEarned?: number;
-  deliveryAllowance?: number;
-  gratuities?: number;
-  otHours?: number;
-  otRate?: number;
-  otherAdditions?: number;
-  unpaidDays?: number;
-  unpaidDayRate?: number;
-  lateMinutes?: number;
-  lateDeduction?: number;
-  earlyDepartureMinutes?: number;
-  earlyDepartureDeduction?: number;
-  otherDeductions?: number;
-  loanDeduction?: number;
-  socialSecurityRegistered?: boolean;
-}): NetCalculationResult {
-  const isDailyWorker = values.employmentType === 'DAILY_WORKER';
-
-  const basicEarned = values.basicEarned ?? 0;
-  const otHours = values.otHours ?? 0;
-  // Dynamic OT rate: 1 OT hour = 2 normal hours based on basic salary (30 days * 8 hours = 240 hours) -> basic / 120
-  // For daily workers (8 hours/day) -> 2 * (dailyRate / 8) = dailyRate / 4
-  const calculatedOtRate = isDailyWorker
-    ? (values.dailyRate && values.dailyRate > 0 ? (values.dailyRate / 4) : 0)
-    : (basicEarned > 0 ? (basicEarned / 120) : 0);
-  const otRate = (values.otRate && values.otRate > 0 && !isLegacyOtRate(values.otRate)) ? values.otRate : Math.round(calculatedOtRate * 1000) / 1000;
-  const gratuities = values.gratuities ?? 0;
-  const deliveryAllowance = values.deliveryAllowance ?? 0;
-  const otherAdditions = values.otherAdditions ?? 0;
-  const unpaidDays = values.unpaidDays ?? 0;
-  const unpaidDayRate = values.unpaidDayRate ?? 0;
-  const otherDeductions = values.otherDeductions ?? 0;
-  const loanDeduction = values.loanDeduction ?? 0;
-  const lateDeduction = values.lateDeduction ?? 0;
-  const earlyDepartureDeduction = values.earlyDepartureDeduction ?? 0;
-  const workedDays = values.workedDays ?? 0;
-  const dailyRate = values.dailyRate ?? 0;
-
-  // Transportation Allowance: 30 JOD monthly fixed, minus 1 JOD for each absence day
-  let allowancesEarned = values.allowancesEarned !== undefined
-    ? values.allowancesEarned
-    : (isDailyWorker ? 0 : Math.max(0, 30 - unpaidDays));
-
-  // Validate non-negative numbers
-  if (basicEarned < 0) throw new Error('الراتب الأساسي لا يمكن أن يكون سالباً');
-  if (allowancesEarned < 0) throw new Error('البدلات لا يمكن أن تكون سالبة');
-  if (deliveryAllowance < 0) throw new Error('بدل التوصيل لا يمكن أن يكون سالباً');
-  if (gratuities < 0) throw new Error('الإكراميات لا يمكن أن تكون سالبة');
-  if (otHours < 0) throw new Error('ساعات العمل الإضافي لا يمكن أن تكون سالبة');
-  if (otRate < 0) throw new Error('معدل الساعة الإضافية لا يمكن أن يكون سالباً');
-  if (otherAdditions < 0) throw new Error('الإضافات الأخرى لا يمكن أن تكون سالبة');
-  if (unpaidDays < 0) throw new Error('أيام الغياب غير المدفوعة لا يمكن أن تكون سالبة');
-  if (unpaidDayRate < 0) throw new Error('معدل اليوم غير المدفوع لا يمكن أن يكون سالباً');
-  if (otherDeductions < 0) throw new Error('الخصومات الأخرى لا يمكن أن تكون سالبة');
-  if (loanDeduction < 0) throw new Error('خصم السلفة لا يمكن أن يكون سالباً');
-  if (lateDeduction < 0) throw new Error('خصم التأخير لا يمكن أن يكون سالباً');
-  if (earlyDepartureDeduction < 0) throw new Error('خصم المغادرة المبكرة لا يمكن أن يكون سالباً');
-  if (dailyRate < 0) throw new Error('أجرة المياومة لا يمكن أن تكون سالبة');
-  if (workedDays < 0) throw new Error('أيام العمل لا يمكن أن تكون سالبة');
-
-  const otTotal = Math.round(otHours * otRate * 1000) / 1000;
-  const unpaidDeduction = isDailyWorker ? 0 : Math.round(unpaidDays * unpaidDayRate * 1000) / 1000;
-  const dailyEarnings = isDailyWorker ? Math.round(workedDays * dailyRate * 1000) / 1000 : 0;
-
-  // Social Security: 7.5% of basic salary if registered
-  const isSocialSecurity = values.socialSecurityRegistered || false;
-  const socialSecurityDeduction = isSocialSecurity ? Math.round(basicEarned * 0.075 * 1000) / 1000 : 0;
-
-  const totalEarnings = isDailyWorker
-    ? dailyEarnings + gratuities + deliveryAllowance + otTotal + otherAdditions
-    : basicEarned + allowancesEarned + gratuities + deliveryAllowance + otTotal + otherAdditions;
-
-  const totalDeductions = socialSecurityDeduction + unpaidDeduction + lateDeduction + earlyDepartureDeduction + otherDeductions + loanDeduction;
-  const netPreview = Math.round((totalEarnings - totalDeductions) * 1000) / 1000;
-
-  return {
-    employmentType: values.employmentType || 'PERMANENT',
-    workedDays,
-    dailyRate,
-    dailyEarnings,
-    basicEarned,
-    allowancesEarned,
-    deliveryAllowance,
-    gratuities,
-    otHours,
-    otRate,
-    otTotal,
-    unpaidDays,
-    unpaidDayRate,
-    unpaidDeduction,
-    lateMinutes: values.lateMinutes ?? 0,
-    lateDeduction,
-    earlyDepartureMinutes: values.earlyDepartureMinutes ?? 0,
-    earlyDepartureDeduction,
-    socialSecurityDeduction,
-    otherAdditions,
-    otherDeductions,
-    loanDeduction,
-    grossPay: Math.round(totalEarnings * 1000) / 1000,
-    totalDeductions: Math.round(totalDeductions * 1000) / 1000,
-    netPreview,
-  };
-}
-
 /** Shared financial view for screens, exports and payslips. Reads never change payroll. */
 export function resolvePayrollCalculation(record: any, employee: any = record): NetCalculationResult {
   const frozen = record.status === 'APPROVED' || record.status === 'PAID';
@@ -252,6 +107,7 @@ export function resolvePayrollCalculation(record: any, employee: any = record): 
     ? (n('dailyRate') > 0 ? 'DAILY_WORKER' : 'PERMANENT')
     : (employee?.employmentType || 'PERMANENT');
   const calc = computeNetPayroll({ employmentType,
+    earningsBasis: record.earningsBasis,
     workedDays: n('workedDays'), dailyRate: n('dailyRate'), basicEarned: n('basicEarned'),
     allowancesEarned: n('allowancesEarned'), deliveryAllowance: n('deliveryAllowance'), gratuities: n('gratuities'),
     otHours: n('otHours'), otRate: n('otRate'), otherAdditions: n('otherAdditions'), unpaidDays: n('unpaidDays'),
@@ -313,6 +169,7 @@ export async function getPayrolls(
     loanDeduction: schema.payroll.loanDeduction,
     netPay: schema.payroll.netPay,
     calculationSnapshot: schema.payroll.calculationSnapshot,
+    earningsBasis: schema.payroll.earningsBasis,
     status: schema.payroll.status,
     paymentMethod: schema.payroll.paymentMethod,
     paymentReference: schema.payroll.paymentReference,
@@ -403,6 +260,7 @@ export async function getPayrollById(actor: UserSession, payrollId: string) {
     loanDeduction: schema.payroll.loanDeduction,
     netPay: schema.payroll.netPay,
     calculationSnapshot: schema.payroll.calculationSnapshot,
+    earningsBasis: schema.payroll.earningsBasis,
     status: schema.payroll.status,
     paymentMethod: schema.payroll.paymentMethod,
     paymentReference: schema.payroll.paymentReference,
@@ -724,6 +582,7 @@ export async function createPayrollDraft(
   );
 
   const workedDays = getPayableAttendanceDays(attendances);
+  const earningsBasis = isDailyWorker ? null : attendanceEarningsBasis(Number(activeContract.monthlyBasic), emp.startDate, emp.endDate, periodStart, periodEnd, attendances);
   const workedMinutes = attendances.reduce((acc: number, a: any) => acc + (a.workedMinutes || 0), 0);
   const lateMinutes = data.lateMinutes !== undefined ? data.lateMinutes : attendances.reduce((acc: number, a: any) => acc + (a.lateMinutes || 0), 0);
   const earlyDepartureMinutes = data.earlyDepartureMinutes !== undefined ? data.earlyDepartureMinutes : attendances.reduce((acc: number, a: any) => acc + (a.earlyDepartureMinutes || 0), 0);
@@ -764,12 +623,14 @@ export async function createPayrollDraft(
     allowancesEarned = data.allowancesEarned;
   }
 
+  if (earningsBasis) basicEarned = attendanceBasic(earningsBasis);
+
   // Dynamic minute deduction rate: basic / (30 * 8 * 60) = basic / 14400. For daily workers: dailyRate / 480
   let dynamicMinuteRate = 0;
   if (isDailyWorker) {
     dynamicMinuteRate = dailyRate > 0 ? (dailyRate / 480) : 0;
   } else {
-    const fullBasic = basicEarned > 0 ? basicEarned : (activeContract ? parseFloat(activeContract.monthlyBasic) : 0);
+    const fullBasic = earningsBasis?.monthlyBasic ?? (basicEarned > 0 ? basicEarned : 0);
     dynamicMinuteRate = fullBasic > 0 ? (fullBasic / 14400) : 0;
   }
 
@@ -780,7 +641,7 @@ export async function createPayrollDraft(
   const lateDeduction = Math.round(lateMinutes * minuteDeductionRate * 1000) / 1000;
   const earlyDepartureDeduction = Math.round(earlyDepartureMinutes * minuteDeductionRate * 1000) / 1000;
 
-  if (data.basicEarned !== undefined && !isDailyWorker) {
+  if (data.basicEarned !== undefined && !isDailyWorker && !earningsBasis) {
     const fullMonthlyBasic = activeContract?.monthlyBasic ? parseFloat(activeContract.monthlyBasic) : basicEarned;
     otRate = Math.round((fullMonthlyBasic / 120) * 1000) / 1000;
     unpaidDayRate = (activeContract?.unpaidDayRate && parseFloat(activeContract.unpaidDayRate) > 0)
@@ -813,6 +674,7 @@ export async function createPayrollDraft(
     otherDeductions: finalOtherDeductions.toFixed(3),
     loanDeduction: '0.000',
     netPay: null,
+    earningsBasis,
     status: 'DRAFT',
     preparedBy: actor.id,
     notes: data.notes || null,
@@ -838,6 +700,7 @@ export async function createPayrollDraft(
   });
 
   const calc = computeNetPayroll({
+    earningsBasis,
     employmentType: emp.employmentType,
     workedDays,
     dailyRate,
@@ -949,6 +812,13 @@ export async function refreshPayrollDraft(actor: UserSession, payrollId: string)
     }
   }
 
+  let earningsBasis: PayrollEarningsBasis | null = null;
+  if (emp?.employmentType !== 'DAILY_WORKER' && (fullMonthlyBasic > 0 || payrollRecord.earningsBasis)) {
+    earningsBasis = attendanceEarningsBasis(fullMonthlyBasic || payrollRecord.earningsBasis.monthlyBasic, emp.startDate, emp.endDate,
+      payrollRecord.periodStart, payrollRecord.periodEnd, attendances);
+    basicEarned = attendanceBasic(earningsBasis);
+  }
+
   // Dynamic minute deduction rate: basic / (30 * 8 * 60) = basic / 14400. For daily workers: dailyRate / 480
   let dynamicMinuteRate = 0;
   if (emp?.employmentType === 'DAILY_WORKER') {
@@ -984,6 +854,7 @@ export async function refreshPayrollDraft(actor: UserSession, payrollId: string)
   }
 
   const calc = computeNetPayroll({
+    earningsBasis,
     employmentType: emp?.employmentType || 'PERMANENT',
     workedDays,
     dailyRate,
@@ -1008,6 +879,7 @@ export async function refreshPayrollDraft(actor: UserSession, payrollId: string)
   const [updated] = await db.update(schema.payroll)
     .set({
       basicEarned: basicEarned.toFixed(3),
+      earningsBasis,
       allowancesEarned: allowancesEarned.toFixed(3),
       workedDays,
       workedMinutes,
@@ -1125,11 +997,13 @@ export async function validatePayrollCompleteness(payrollId: string): Promise<{
   }
 
   // 4. Validate Calculations
+  const earningsBasis = payrollRecord.earningsBasis ? attendanceEarningsBasis(payrollRecord.earningsBasis.monthlyBasic, emp.startDate, emp.endDate, periodStart, periodEnd, attendances) : null;
   const calc = computeNetPayroll({
     employmentType: emp.employmentType,
     workedDays: payrollRecord.workedDays,
     dailyRate: parseFloat(payrollRecord.dailyRate || '0'),
-    basicEarned: parseFloat(payrollRecord.basicEarned || '0'),
+    basicEarned: earningsBasis ? attendanceBasic(earningsBasis) : parseFloat(payrollRecord.basicEarned || '0'),
+    earningsBasis,
     allowancesEarned: parseFloat(payrollRecord.allowancesEarned || '0'),
     deliveryAllowance: parseFloat(payrollRecord.deliveryAllowance || '0'),
     gratuities: parseFloat(payrollRecord.gratuities || '0'),
@@ -1179,6 +1053,14 @@ export async function approvePayroll(actor: UserSession, payrollId: string) {
 
   const [emp] = await db.select().from(schema.employees).where(eq(schema.employees.id, payrollRecord.employeeId));
 
+  if (payrollRecord.earningsBasis && emp) {
+    const attendance = await db.select().from(schema.attendance).where(and(eq(schema.attendance.employeeId, payrollRecord.employeeId),
+      gte(schema.attendance.workDate, payrollRecord.periodStart), lte(schema.attendance.workDate, payrollRecord.periodEnd)));
+    payrollRecord.earningsBasis = attendanceEarningsBasis(payrollRecord.earningsBasis.monthlyBasic, emp.startDate, emp.endDate,
+      payrollRecord.periodStart, payrollRecord.periodEnd, attendance);
+    payrollRecord.basicEarned = attendanceBasic(payrollRecord.earningsBasis).toFixed(3);
+  }
+
   // Auto-approve all DRAFT attendances for this employee in the period upon approval
   await db.update(schema.attendance)
     .set({
@@ -1200,6 +1082,7 @@ export async function approvePayroll(actor: UserSession, payrollId: string) {
     workedDays: payrollRecord.workedDays,
     dailyRate: parseFloat(payrollRecord.dailyRate || '0'),
     basicEarned: parseFloat(payrollRecord.basicEarned || '0'),
+    earningsBasis: payrollRecord.earningsBasis,
     allowancesEarned: parseFloat(payrollRecord.allowancesEarned || '0'),
     deliveryAllowance: parseFloat(payrollRecord.deliveryAllowance || '0'),
     gratuities: parseFloat(payrollRecord.gratuities || '0'),
@@ -1217,10 +1100,14 @@ export async function approvePayroll(actor: UserSession, payrollId: string) {
     loanDeduction: parseFloat(payrollRecord.loanDeduction || '0'),
   });
 
+  if (calc.netPreview < 0) throw new Error('لا يمكن اعتماد راتب بصافي سالب؛ راجع الخصومات والسلف.');
+
   // Transaction: Freeze NetPay = NetPreview and change status to APPROVED
   const [approved] = await db.update(schema.payroll)
     .set({
       netPay: calc.netPreview.toFixed(3),
+      basicEarned: payrollRecord.basicEarned,
+      earningsBasis: payrollRecord.earningsBasis,
       calculationSnapshot: { version: 1, calculation: calc },
       status: 'APPROVED',
       approvedBy: actor.id,
@@ -1454,6 +1341,12 @@ export async function updatePayrollDraft(
 
   const [emp] = await db.select().from(schema.employees).where(eq(schema.employees.id, payrollRecord.employeeId));
   const settings = await getSystemSettings();
+  let earningsBasis: PayrollEarningsBasis | null = payrollRecord.earningsBasis;
+  if (earningsBasis && emp?.employmentType !== 'DAILY_WORKER') {
+    const attendance = await db.select().from(schema.attendance).where(and(eq(schema.attendance.employeeId, payrollRecord.employeeId),
+      gte(schema.attendance.workDate, payrollRecord.periodStart), lte(schema.attendance.workDate, payrollRecord.periodEnd)));
+    earningsBasis = attendanceEarningsBasis(earningsBasis.monthlyBasic, emp.startDate, emp.endDate, payrollRecord.periodStart, payrollRecord.periodEnd, attendance);
+  }
 
   let activeContract: any = null;
   if (payrollRecord.contractId) {
@@ -1461,7 +1354,8 @@ export async function updatePayrollDraft(
     activeContract = c || null;
   }
 
-  const updatedBasicEarned = data.basicEarned !== undefined ? data.basicEarned : parseFloat(payrollRecord.basicEarned || '0');
+  let updatedBasicEarned = data.basicEarned !== undefined ? data.basicEarned : parseFloat(payrollRecord.basicEarned || '0');
+  if (earningsBasis) updatedBasicEarned = attendanceBasic(earningsBasis);
   if (updatedBasicEarned < 0) throw new Error('الراتب الأساسي لا يمكن أن يكون سالباً');
 
   // Dynamic minute deduction rate: basic / (30 * 8 * 60) = basic / 14400. For daily workers: dailyRate / 480
@@ -1470,7 +1364,7 @@ export async function updatePayrollDraft(
     const dRate = parseFloat(payrollRecord.dailyRate || '0');
     dynamicMinuteRate = dRate > 0 ? (dRate / 480) : 0;
   } else {
-    let bSalary = updatedBasicEarned;
+    let bSalary = earningsBasis?.monthlyBasic ?? updatedBasicEarned;
     if (activeContract && parseFloat(activeContract.monthlyBasic) > 0) {
       bSalary = parseFloat(activeContract.monthlyBasic);
     }
@@ -1509,6 +1403,8 @@ export async function updatePayrollDraft(
   if (!isDailyWorker) {
     if (data.allowancesEarned !== undefined) {
       updatedAllowancesEarned = data.allowancesEarned;
+    } else if (earningsBasis) {
+      updatedAllowancesEarned = Number(payrollRecord.allowancesEarned || 0);
     } else {
       const effectiveStart = emp ? (emp.startDate > payrollRecord.periodStart ? emp.startDate : payrollRecord.periodStart) : payrollRecord.periodStart;
       const effectiveEnd = emp && emp.endDate && emp.endDate < payrollRecord.periodEnd ? emp.endDate : payrollRecord.periodEnd;
@@ -1535,11 +1431,11 @@ export async function updatePayrollDraft(
 
   const fullMonthlyBasis = (isPartialMonth && activeContract?.monthlyBasic)
     ? parseFloat(activeContract.monthlyBasic)
-    : updatedBasicEarned;
+    : (earningsBasis?.monthlyBasic ?? updatedBasicEarned);
 
   let otRate = parseFloat(payrollRecord.otRate || '0');
   let unpaidDayRate = parseFloat(payrollRecord.unpaidDayRate || '0');
-  if (data.basicEarned !== undefined && !isDailyWorker) {
+  if (data.basicEarned !== undefined && !isDailyWorker && !earningsBasis) {
     otRate = Math.round((fullMonthlyBasis / 120) * 1000) / 1000;
     unpaidDayRate = (activeContract?.unpaidDayRate && parseFloat(activeContract.unpaidDayRate) > 0 && isPartialMonth)
       ? parseFloat(activeContract.unpaidDayRate)
@@ -1550,6 +1446,7 @@ export async function updatePayrollDraft(
   const totalLoanDeduction = data.loanDeduction !== undefined ? data.loanDeduction : autoLoanDeduction;
 
   const calc = computeNetPayroll({
+    earningsBasis,
     employmentType: emp?.employmentType || 'PERMANENT',
     workedDays: payrollRecord.workedDays,
     dailyRate: parseFloat(payrollRecord.dailyRate || '0'),
@@ -1578,6 +1475,7 @@ export async function updatePayrollDraft(
   const [updated] = await db.update(schema.payroll)
     .set({
       basicEarned: updatedBasicEarned.toFixed(3),
+      earningsBasis,
       allowancesEarned: updatedAllowancesEarned.toFixed(3),
       deliveryAllowance: updatedDeliveryAllowance.toFixed(3),
       gratuities: updatedGratuities.toFixed(3),
@@ -1702,6 +1600,7 @@ export async function approveBulkPayrollForMonth(
 }
 
 export interface MonthlyAdjustmentRow {
+  earningsBasis?: PayrollEarningsBasis | null;
   employeeId: string;
   employeeNo: string;
   name: string;
@@ -1954,32 +1853,37 @@ export async function getMonthlyPayrollAdjustmentSheet(
       loanDeduction = await getEmployeeExpectedLoanDeduction(db, emp.id, month);
     }
 
-    const effectiveFullBasic = fullMonthlyBasic > 0 ? fullMonthlyBasic : (activeContract?.monthlyBasic ? parseFloat(activeContract.monthlyBasic) : basicEarned);
+    const earningsBasis = isDailyWorker || (draft && !draft.earningsBasis) ? null
+      : attendanceEarningsBasis(draft?.earningsBasis?.monthlyBasic ?? fullMonthlyBasic, emp.startDate, emp.endDate, periodStart, periodEnd, attendances);
+    if (earningsBasis) basicEarned = attendanceBasic(earningsBasis);
+
+    const effectiveFullBasic = earningsBasis?.monthlyBasic ?? (fullMonthlyBasic > 0 ? fullMonthlyBasic : basicEarned);
     const calculatedOtRate = isDailyWorker
       ? (dailyRate > 0 ? (dailyRate / 4) : 0)
       : (effectiveFullBasic > 0 ? (effectiveFullBasic / 120) : 0);
-    const otRate = (activeContract?.otRate && parseFloat(activeContract.otRate) > 0 && !isLegacyOtRate(parseFloat(activeContract.otRate)))
-      ? parseFloat(activeContract.otRate)
-      : Math.round(calculatedOtRate * 1000) / 1000;
+    const savedOtRate = draft ? Number(draft.otRate || 0) : Number(activeContract?.otRate || 0);
+    const otRate = savedOtRate > 0 && !isLegacyOtRate(savedOtRate)
+      ? savedOtRate : Math.round(calculatedOtRate * 1000) / 1000;
     const otTotal = Math.round(otHours * otRate * 1000) / 1000;
 
     const contractUnpaidDayRate = activeContract?.unpaidDayRate ? parseFloat(activeContract.unpaidDayRate) : 0;
     const unpaidDayRate = isDailyWorker
       ? 0
       : (contractUnpaidDayRate > 0 ? contractUnpaidDayRate : Math.round((effectiveFullBasic / 30) * 1000) / 1000);
-    const unpaidDeduction = isDailyWorker ? 0 : Math.round(unpaidDays * unpaidDayRate * 1000) / 1000;
+    const unpaidDeduction = isDailyWorker || earningsBasis ? 0 : Math.round(unpaidDays * unpaidDayRate * 1000) / 1000;
 
     const minuteDeductionRate = isDailyWorker
       ? (dailyRate > 0 ? (dailyRate / 480) : 0)
-      : (basicEarned > 0 ? (basicEarned / 14400) : 0);
-    const lateDeduction = Math.round(lateMinutes * minuteDeductionRate * 1000) / 1000;
-    const earlyDepartureDeduction = Math.round(earlyDepartureMinutes * minuteDeductionRate * 1000) / 1000;
+      : (effectiveFullBasic > 0 ? (effectiveFullBasic / 14400) : 0);
+    const lateDeduction = draft ? Number(draft.lateDeduction || 0) : Math.round(lateMinutes * minuteDeductionRate * 1000) / 1000;
+    const earlyDepartureDeduction = draft ? Number(draft.earlyDepartureDeduction || 0) : Math.round(earlyDepartureMinutes * minuteDeductionRate * 1000) / 1000;
 
     const socialSecurityDeduction = socialSecurityApplies(emp, periodEnd)
       ? Math.round(basicEarned * 0.075 * 1000) / 1000
       : 0;
 
     const calc = computeNetPayroll({
+      earningsBasis,
       employmentType: emp.employmentType,
       workedDays,
       dailyRate,
@@ -2005,6 +1909,7 @@ export async function getMonthlyPayrollAdjustmentSheet(
     const earlyDepartureHours = Math.round((earlyDepartureMinutes / 60) * 100) / 100;
 
     rows.push({
+      earningsBasis,
       employeeId: emp.id,
       employeeNo: emp.employeeNo,
       name: emp.name,

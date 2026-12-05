@@ -3,6 +3,8 @@
 import React, { useState } from 'react';
 import { Button, Modal } from '@/components/ui';
 import { Edit3, Calculator, AlertCircle } from 'lucide-react';
+import { computeNetPayroll } from '@/lib/utils/payroll-calculation';
+import type { PayrollEarningsBasis } from '@/lib/utils/payroll-earnings';
 
 interface EditPayrollDraftModalProps {
   payroll: {
@@ -10,6 +12,9 @@ interface EditPayrollDraftModalProps {
     employeeName: string;
     periodStart: string;
     basicEarned?: string | number;
+    dailyRate?: string | number;
+    workedDays?: number;
+    earningsBasis?: PayrollEarningsBasis | null;
     allowancesEarned?: string | number;
     deliveryAllowance?: string | number;
     gratuities?: string | number;
@@ -52,30 +57,20 @@ export function EditPayrollDraftModal({
   const [lateMinutes, setLateMinutes] = useState<number>(Number(payroll.lateMinutes || 0));
   const [otHours, setOtHours] = useState<number>(Number(payroll.otHours || 0));
 
-  // Calculated values
-  const calculatedOtRate = basicEarned > 0 ? ((basicEarned / 26) / 9) * 2 : 0;
-  const otRate = Number(payroll.otRate || 0) > 0 && Number(payroll.otRate || 0) !== 2.5
-    ? Number(payroll.otRate)
-    : calculatedOtRate;
-
-  const otTotal = otHours * otRate;
-  const transportationAllowance = isDailyWorker ? 0 : (payroll.allowancesEarned !== undefined && Number(payroll.allowancesEarned) >= 0 && Number(payroll.allowancesEarned) !== 30 ? Number(payroll.allowancesEarned) : Math.max(0, 30 - unpaidDays));
+  const isSocialSecurity = Boolean(payroll.socialSecurityRegistered);
+  const transportationAllowance = isDailyWorker ? 0 : Number(payroll.allowancesEarned ?? Math.max(0, 30 - unpaidDays));
   const deliveryAllowance = Number(payroll.deliveryAllowance || 0);
   const otherAdditions = Number(payroll.otherAdditions || 0);
-  const grossPay = basicEarned + transportationAllowance + deliveryAllowance + gratuities + otherAdditions + otTotal;
-
-  const unpaidDayRate = Number(payroll.unpaidDayRate || (basicEarned > 0 ? basicEarned / 26 : 0));
-  const unpaidDeduction = isDailyWorker ? 0 : unpaidDays * unpaidDayRate;
-
-  const isSocialSecurity = Boolean(payroll.socialSecurityRegistered);
-  const socialSecurityDeduction = isSocialSecurity ? Math.round(basicEarned * 0.075 * 1000) / 1000 : 0;
-
   const loans = Number(payroll.loanDeduction || 0);
   const lateDeduction = Number(payroll.lateDeduction || 0);
   const earlyDepartureDeduction = Number(payroll.earlyDepartureDeduction || 0);
-
-  const totalDeductions = socialSecurityDeduction + loans + unpaidDeduction + earlyDepartureDeduction + lateDeduction + otherDeductions;
-  const netPay = grossPay - totalDeductions;
+  const { otRate, otTotal, unpaidDeduction, socialSecurityDeduction, grossPay, totalDeductions, netPreview: netPay } = computeNetPayroll({
+    employmentType: isDailyWorker ? 'DAILY_WORKER' : 'PERMANENT', earningsBasis: payroll.earningsBasis,
+    basicEarned, workedDays: payroll.workedDays, dailyRate: Number(payroll.dailyRate || 0), allowancesEarned: transportationAllowance,
+    deliveryAllowance, gratuities, otherAdditions, otHours, otRate: Number(payroll.otRate || 0), unpaidDays,
+    unpaidDayRate: Number(payroll.unpaidDayRate || 0), socialSecurityRegistered: isSocialSecurity,
+    loanDeduction: loans, lateMinutes, lateDeduction, earlyDepartureMinutes, earlyDepartureDeduction, otherDeductions,
+  });
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

@@ -44,11 +44,11 @@ export default async function ConsolidatedPayrollPage({
     const calculatedOtRate = basicEarned > 0 ? (basicEarned / 120) : 0;
     const otRate = Number(p.otRate || 0) > 0 ? Number(p.otRate) : calculatedOtRate;
     const otTotal = p.otTotal !== undefined && Number(p.otTotal) > 0 ? Number(p.otTotal) : Math.round(otHours * otRate * 1000) / 1000;
-    const grossPay = basicEarned + transportationAllowance + deliveryAllowance + gratuities + otherAdditions + otTotal;
+    const grossPay = Number(p.grossPay || 0);
 
     // Social Security: 7.5% of basic salary ONLY IF registered
     const isSocialSecurity = Boolean(p.socialSecurityRegistered);
-    const socialSecurity = isSocialSecurity ? Math.round(basicEarned * 0.075 * 1000) / 1000 : 0;
+    const socialSecurity = Number(p.socialSecurityDeduction || 0);
     const loans = Number(p.loanDeduction || 0);
     const unpaidDeduction = Number(p.unpaidDeduction || 0);
     const earlyDepartureMinutes = Number(p.earlyDepartureMinutes || 0);
@@ -59,8 +59,8 @@ export default async function ConsolidatedPayrollPage({
     const lateDeduction = Number(p.lateDeduction || 0);
     const otherDeductions = Number(p.otherDeductions || 0);
 
-    const totalDeductions = socialSecurity + loans + unpaidDeduction + earlyDepartureDeduction + lateDeduction + otherDeductions;
-    const netPay = Math.round((grossPay - totalDeductions) * 1000) / 1000;
+    const totalDeductions = Number(p.totalDeductions || 0);
+    const netPay = Number(p.netPay ?? p.netPreview ?? 0);
 
     return {
       id: p.id,

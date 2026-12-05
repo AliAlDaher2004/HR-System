@@ -306,11 +306,20 @@ export default async function PayrollDetailPage({
             ) : (
               <>
                 <div className="flex justify-between py-1 border-b border-slate-200">
-                  <span className="text-slate-600">الراتب الأساسي الشهري:</span>
+                  <span className="text-slate-600">{payroll.earningsBasis ? 'الراتب الأساسي المستحق حسب الحضور:' : 'الراتب الأساسي الشهري:'}</span>
                   <span className="font-mono font-bold text-black">
                     {Number(payroll.basicEarned).toFixed(3)} {payroll.currency}
                   </span>
                 </div>
+                {payroll.earningsBasis && (
+                  <div className="rounded bg-slate-50 p-2 text-slate-700 leading-6">
+                    راتب العقد {Number(payroll.earningsBasis.monthlyBasic).toFixed(3)} ÷ 30 × {payroll.earningsBasis.payableDays} يومًا مستحقًا.
+                    <br />
+                    حضور فعلي: {payroll.earningsBasis.actualWorkDays} يوم، إجازات مدفوعة: {payroll.earningsBasis.paidLeaveDays} يوم، جمعات مستحقة: {payroll.earningsBasis.paidFridays}.
+                    <br />
+                    تستحق الجمعات بين أول وآخر حضور فقط عند بلوغ 14 يوم حضور فعلي؛ لا يُخصم أجر الغياب مرة أخرى من الأساسي المستحق.
+                  </div>
+                )}
                 <div className="flex justify-between py-1 border-b border-slate-200">
                   <span className="text-slate-600">البدلات الشهرية:</span>
                   <span className="font-mono font-bold text-black">

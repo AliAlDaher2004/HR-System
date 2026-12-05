@@ -58,6 +58,7 @@ export async function getPayrollRegisterReport(actor: UserSession, month: string
     socialSecurityRegistrationDate: schema.employees.socialSecurityRegistrationDate,
     periodEnd: schema.payroll.periodEnd,
     calculationSnapshot: schema.payroll.calculationSnapshot,
+    earningsBasis: schema.payroll.earningsBasis,
     deliveryAllowance: schema.payroll.deliveryAllowance,
     gratuities: schema.payroll.gratuities,
     currency: schema.payroll.currency,

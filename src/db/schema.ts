@@ -203,6 +203,7 @@ export const payroll = pgTable('payroll', {
   loanDeduction: numeric('loan_deduction', { precision: 12, scale: 3 }).notNull().default('0.000'),
   netPay: numeric('net_pay', { precision: 12, scale: 3 }),
   calculationSnapshot: jsonb('calculation_snapshot'),
+  earningsBasis: jsonb('earnings_basis'),
   status: varchar('status', { length: 20 }).notNull().default('DRAFT').$type<'DRAFT' | 'APPROVED' | 'PAID' | 'CANCELLED'>(),
   paymentMethod: varchar('payment_method', { length: 50 }),
   paymentReference: varchar('payment_reference', { length: 100 }),

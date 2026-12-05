@@ -84,10 +84,10 @@ export default async function PayrollPage({
     const rawOtRate = Number(p.otRate || 0);
     const otRateVal = rawOtRate > 0 && !isLegacyOtRate(rawOtRate) ? rawOtRate : calculatedOtRate;
     const otTotalVal = p.otTotal !== undefined && Number(p.otTotal) > 0 ? Number(p.otTotal) : Math.round(otHoursVal * otRateVal * 100) / 100;
-    const grossPayVal = basicEarnedVal + transportVal + deliveryVal + gratuitiesVal + otherAdditionsVal + otTotalVal;
+    const grossPayVal = Number(p.grossPay || 0);
 
     const isSocialSecurity = Boolean(p.socialSecurityRegistered);
-    const socialSecurityVal = isSocialSecurity ? Math.round(basicEarnedVal * 0.075 * 100) / 100 : 0;
+    const socialSecurityVal = Number(p.socialSecurityDeduction || 0);
     const loansVal = Number(p.loanDeduction || 0);
     const unpaidDeductionVal = Number(p.unpaidDeduction || 0);
 
@@ -100,8 +100,8 @@ export default async function PayrollPage({
     const lateDeductionVal = Number(p.lateDeduction || p.lateDeductions || 0);
 
     const otherDeductionsVal = Number(p.otherDeductions || 0);
-    const totalDeductionsVal = socialSecurityVal + loansVal + unpaidDeductionVal + earlyDepartureDeductionVal + lateDeductionVal + otherDeductionsVal;
-    const netVal = Math.round((grossPayVal - totalDeductionsVal) * 1000) / 1000;
+    const totalDeductionsVal = Number(p.totalDeductions || 0);
+    const netVal = Number(p.netPay ?? p.netPreview ?? 0);
 
     totalBasicEarned += basicEarnedVal;
     totalTransport += transportVal;
@@ -451,10 +451,10 @@ export default async function PayrollPage({
                 const rawOtRate = Number(p.otRate || 0);
                 const otRateVal = rawOtRate > 0 && !isLegacyOtRate(rawOtRate) ? rawOtRate : calculatedOtRate;
                 const otTotalVal = p.otTotal !== undefined && Number(p.otTotal) > 0 ? Number(p.otTotal) : Math.round(otHoursVal * otRateVal * 100) / 100;
-                const grossPayVal = basicEarnedVal + transportVal + deliveryVal + gratuitiesVal + otherAdditionsVal + otTotalVal;
+                const grossPayVal = Number(p.grossPay || 0);
 
                 const isSocialSecurity = Boolean(p.socialSecurityRegistered);
-                const socialSecurityVal = isSocialSecurity ? Math.round(basicEarnedVal * 0.075 * 100) / 100 : 0;
+                const socialSecurityVal = Number(p.socialSecurityDeduction || 0);
                 const loansVal = Number(p.loanDeduction || 0);
                 const unpaidDeductionVal = Number(p.unpaidDeduction || 0);
 
@@ -467,8 +467,8 @@ export default async function PayrollPage({
                 const lateDeductionVal = Number(p.lateDeduction || p.lateDeductions || 0);
 
                 const otherDeductionsVal = Number(p.otherDeductions || 0);
-                const totalDeductionsVal = socialSecurityVal + loansVal + unpaidDeductionVal + earlyDepartureDeductionVal + lateDeductionVal + otherDeductionsVal;
-                const netVal = Math.round((grossPayVal - totalDeductionsVal) * 1000) / 1000;
+                const totalDeductionsVal = Number(p.totalDeductions || 0);
+                const netVal = Number(p.netPay ?? p.netPreview ?? 0);
 
                 return (
                   <tr key={p.id} className="hover:bg-[#E8EEF7] divide-x divide-x-reverse divide-slate-200 group">

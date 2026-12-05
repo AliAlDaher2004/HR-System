@@ -995,7 +995,7 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
       expect(updated.notes).toBe('Adjusted overtime and early departure manually');
     });
 
-    it('Rule 33b: Prorate salary and allowances for employee terminated mid-month (2 days active = 2/30 basic + 2 JOD transport) and preserve historical attendance', async () => {
+    it('Rule 33b: Terminated employee earns one actual day without Friday and preserves historical service dates', async () => {
       const emp = await createEmployee(adminUser, {
         employeeNo: 'EMP-TERM-02',
         name: 'عامل خدمة منتهية',
@@ -1025,6 +1025,7 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
       const sheetOct3 = await getDailyAttendanceSheet(adminUser, '2026-10-03');
       expect(sheetOct3.some((r: any) => r.employee.id === emp.id)).toBe(false);
 
+      await markPresent(adminUser, emp.id, '2026-10-01');
       // Create payroll draft for October 2026
       const draft = await createPayrollDraft(adminUser, {
         employeeId: emp.id,
@@ -1032,10 +1033,10 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
         month: 10,
       });
 
-      // 2 days active = (290 / 30) * 2 = 19.333 basic, and (30 / 30) * 2 = 2.000 allowance
-      expect(parseFloat(draft.basicEarned)).toBe(19.333);
+      // One actual Thursday, fewer than 14 actual days: Friday is unpaid. Transport retains its service-day rule.
+      expect(parseFloat(draft.basicEarned)).toBe(9.667);
       expect(parseFloat(draft.allowancesEarned)).toBe(2);
-      expect(parseFloat(draft.grossPay)).toBe(21.333);
+      expect(parseFloat(draft.grossPay)).toBe(11.667);
     });
 
     it('Rule 34: getBatchPayslipData returns complete itemized statements for all employees in a batch', async () => {
@@ -1070,9 +1071,9 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
       const payslip = batchPayslips.find((p) => p.employeeNo === 'EMP-BATCH-PS-01');
       expect(payslip).toBeDefined();
       if (payslip) {
-        expect(payslip.basicEarned).toBe('900.000');
+        expect(payslip.basicEarned).toBe('30.000');
         expect(payslip.allowancesEarned).toBe('100.000');
-        expect(payslip.totalEarnings).toBe('1000.000');
+        expect(payslip.totalEarnings).toBe('130.000');
       }
     });
 
@@ -1421,7 +1422,7 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
       expect(parseFloat(draft500.lateDeduction)).toBeCloseTo(1.042, 3);
     });
 
-    it('Rule 47: Friday is paid official rest day; unmarked Friday does NOT deduct, and worked Friday credits overtime', async () => {
+    it('Rule 47: Friday-only overtime remains payable without earning basic pay or qualifying rest days', async () => {
       const emp = await createEmployee(adminUser, {
         employeeNo: 'EMP-FRI-01',
         name: 'عامل دوام جمعة',
@@ -1446,7 +1447,7 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
         month: 10,
       });
       expect(parseFloat(draftUnmarked.unpaidDays)).toBe(0);
-      expect(parseFloat(draftUnmarked.basicEarned)).toBe(290);
+      expect(parseFloat(draftUnmarked.basicEarned)).toBe(0);
       expect(parseFloat(draftUnmarked.allowancesEarned)).toBe(30);
 
       // Delete draft to test logging overtime on Friday
@@ -1463,7 +1464,7 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
       expect(parseFloat(draftWithOt.otHours)).toBe(5);
       expect(parseFloat(draftWithOt.otRate)).toBeCloseTo(2.417, 3);
       expect(parseFloat(draftWithOt.unpaidDays)).toBe(0);
-      expect(parseFloat(draftWithOt.basicEarned)).toBe(290);
+      expect(parseFloat(draftWithOt.basicEarned)).toBe(0);
     });
   });
 });

@@ -171,14 +171,14 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     expect(draft.notes).toContain('خصومات عقابية: 5.000 د.أ');
 
     // Verify net preview calculation:
-    // basic = 400
+    // Two actual days: basic = 400 / 30 * 2 = 26.667
     // transport = 30
     // otTotal = 0
     // delivery = 5
     // bonus = 25
-    // gross = 400 + 30 + 5 + 25 = 460
+    // gross = 26.667 + 30 + 5 + 25 = 86.667
     // otherDeductions = 15
-    // net = 460 - 15 = 445
+    // net = 86.667 - 15 = 71.667
     const calc = computeNetPayroll({
       employmentType: 'PERMANENT',
       basicEarned: parseFloat(draft.basicEarned),
@@ -196,7 +196,7 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
       otherDeductions: parseFloat(draft.otherDeductions || '0'),
       loanDeduction: parseFloat(draft.loanDeduction || '0'),
     });
-    expect(calc.netPreview).toBe(445);
+    expect(calc.netPreview).toBe(71.667);
 
     // Verify batch payslip data mapping extracts deliveryAllowance and deductions correctly
     const [payslip] = await getBatchPayslipData(adminUser, {
@@ -208,7 +208,7 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     expect(parseFloat(payslip.deliveryAllowance)).toBe(5);
     expect(parseFloat(payslip.tipsGratuities)).toBe(25);
     expect(parseFloat(payslip.otherDeductions)).toBe(15);
-    expect(parseFloat(payslip.netPay)).toBe(445);
+    expect(parseFloat(payslip.netPay)).toBe(71.667);
   });
 
   it('4. saveMonthlyPayrollAdjustments allows custom transportation allowance override and updates payslip statement accurately', async () => {
@@ -251,25 +251,25 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     expect(parseFloat(payslip.deliveryAllowance)).toBe(5);
     expect(parseFloat(payslip.otherDeductions)).toBe(10); // daily penalty only
 
-    // basic (400) + transport (50) + delivery (5) + bonus (30) = 485 earnings
+    // basic (26.667) + transport (50) + delivery (5) + bonus (30) = 111.667 earnings
     // deductions = 10 (penalties)
-    // net = 485 - 10 = 475
-    expect(parseFloat(payslip.totalEarnings)).toBe(485);
+    // net = 111.667 - 10 = 101.667
+    expect(parseFloat(payslip.totalEarnings)).toBe(111.667);
     expect(parseFloat(payslip.totalDeductions)).toBe(10);
-    expect(parseFloat(payslip.netPay)).toBe(475);
+    expect(parseFloat(payslip.netPay)).toBe(101.667);
   });
 
   it('5. should support full 21-column payroll adjustments: basic, overtime, other additions, early departure, late deductions, loans', async () => {
     // Save comprehensive 21-column adjustments matching user Excel sheet:
-    // basic: 290.00
+    // Submitted basic 290 cannot override the attendance-derived basic (400 / 30 * 2).
     // transport: 30.00
     // delivery: 3.00
     // gratuities (bonus): 15.00
     // otherAdditions: 10.00
-    // otHours: 15.00 (at basic 290, otRate = 290/120 = 2.41666 -> otTotal = 36.25)
+    // otHours: 15.00 at the contract rate 400/120 rounded to 3.333 -> otTotal = 49.995
     // loan: 20.00
-    // earlyDepartureHours: 2.00 (rate = 290/240 = 1.20833 -> 2.42 deduction)
-    // lateHours: 1.00 (rate = 290/240 = 1.20833 -> 1.21 deduction)
+    // earlyDepartureHours: 2.00, based on full contract basic 400/240
+    // lateHours: 1.00, based on full contract basic 400/240
     // unpaidDays: 0
     // otherDeductions: 5.00
     const res = await saveMonthlyPayrollAdjustments(adminUser, testMonth, [
@@ -296,7 +296,7 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
       eq(schema.payroll.employeeId, testEmpId)
     );
     expect(draft).toBeDefined();
-    expect(parseFloat(draft.basicEarned)).toBe(290);
+    expect(parseFloat(draft.basicEarned)).toBe(26.667);
     expect(parseFloat(draft.allowancesEarned)).toBe(30);
     expect(parseFloat(draft.deliveryAllowance || '0')).toBe(3);
     expect(parseFloat(draft.gratuities || '0')).toBe(15);
@@ -310,19 +310,19 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     // Verify individual payslip (بيان الراتب) reflects all 21 items
     const payslip = await getPayslipData(adminUser, draft.id);
     expect(payslip).toBeDefined();
-    expect(parseFloat(payslip.basicEarned)).toBe(290);
+    expect(parseFloat(payslip.basicEarned)).toBe(26.667);
     expect(parseFloat(payslip.allowancesEarned)).toBe(30);
     expect(parseFloat(payslip.deliveryAllowance)).toBe(3);
     expect(parseFloat(payslip.tipsGratuities)).toBe(15);
     expect(parseFloat(payslip.otherAdditions)).toBe(10);
     expect(parseFloat(payslip.otHours)).toBe(15);
-    expect(parseFloat(payslip.otTotal)).toBeCloseTo(36.25, 1);
+    expect(parseFloat(payslip.otTotal)).toBeCloseTo(49.995, 3);
     expect(parseFloat(payslip.loanDeduction)).toBe(20);
     expect(parseFloat(payslip.earlyDepartureHours || '0')).toBe(2);
     expect(parseFloat(payslip.lateHours || '0')).toBe(1);
 
-    // Check gross: 290 + 30 + 3 + 15 + 10 + otTotal
-    expect(parseFloat(payslip.totalEarnings)).toBeCloseTo(384.25, 1);
+    // Check gross: 26.667 + 30 + 3 + 15 + 10 + 49.995
+    expect(parseFloat(payslip.totalEarnings)).toBeCloseTo(134.662, 3);
   });
 
   it('6. should support bulk loan registration and multi-month long-term loan installments deducting accurately per month in payroll', async () => {
@@ -502,7 +502,7 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     expect(updatedRowArch?.loanDeduction).toBe(60);
   });
 
-  it('8. Enforces new hire Friday eligibility rule: must work at least 6 days before any Friday', async () => {
+  it('8. retains legacy transport proration while basic pay requires actual attendance', async () => {
     // Scenario A: Starts on Tuesday Oct 27, 2026 (Month ends Saturday Oct 31, 2026)
     // Days: 27 (Tue), 28 (Wed), 29 (Thu), 30 (Fri), 31 (Sat) = 5 calendar days.
     // Friday Oct 30 only had 3 workdays prior (< 6) -> Friday is unpaid -> payableDays = 4.
@@ -550,6 +550,9 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
       otRate: 2.5,
     });
 
+    for (const date of ['2026-10-27', '2026-10-28', '2026-10-29', '2026-10-31']) {
+      await markPresent(adminUser, newHire.id, date);
+    }
     const draft = await createPayrollDraft(adminUser, {
       employeeId: newHire.id,
       year: 2026,

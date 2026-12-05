@@ -265,8 +265,8 @@ export function PayrollAdjustmentsClient({
       // Rate calculations
       const calculatedOtRate = r.employmentType === 'DAILY_WORKER'
         ? (r.otRate > 0 ? r.otRate : 0)
-        : (basicEarned > 0 ? Math.round((basicEarned / 120) * 1000) / 1000 : 0);
-      const otRate = r.otRate > 0 && r.employmentType === 'DAILY_WORKER' ? r.otRate : calculatedOtRate;
+        : ((r.earningsBasis?.monthlyBasic ?? basicEarned) > 0 ? Math.round(((r.earningsBasis?.monthlyBasic ?? basicEarned) / 120) * 1000) / 1000 : 0);
+      const otRate = r.otRate > 0 ? r.otRate : calculatedOtRate;
       const otTotal = Math.round(otHours * otRate * 1000) / 1000;
 
       // Gross additions
@@ -276,14 +276,14 @@ export function PayrollAdjustmentsClient({
       const socialSecurity = Number(edit.socialSecurity) || 0;
       const loans = Number(edit.loans) || 0;
       const unpaidDays = Number(edit.unpaidDays) || 0;
-      const unpaidDeduction = r.employmentType === 'DAILY_WORKER' ? 0 : Math.round(unpaidDays * (basicEarned / 30) * 1000) / 1000;
+      const unpaidDeduction = r.employmentType === 'DAILY_WORKER' || r.earningsBasis ? 0 : Math.round(unpaidDays * (basicEarned / 30) * 1000) / 1000;
 
-      const hourlyRate = basicEarned > 0 ? (basicEarned / 240) : 0;
+      const hourlyRate = (r.earningsBasis?.monthlyBasic ?? basicEarned) / 240;
       const earlyDepartureHours = Number(edit.earlyDepartureHours) || 0;
-      const earlyDepartureDeduction = Math.round(earlyDepartureHours * hourlyRate * 1000) / 1000;
+      const earlyDepartureDeduction = earlyDepartureHours === r.earlyDepartureHours ? r.earlyDepartureDeduction : Math.round(earlyDepartureHours * hourlyRate * 1000) / 1000;
 
       const lateHours = Number(edit.lateHours) || 0;
-      const lateDeduction = Math.round(lateHours * hourlyRate * 1000) / 1000;
+      const lateDeduction = lateHours === r.lateHours ? r.lateDeduction : Math.round(lateHours * hourlyRate * 1000) / 1000;
 
       const otherDeductions = Math.round(((Number(edit.dailyPenalties) || 0) + (Number(edit.otherDeductions) || 0)) * 1000) / 1000;
 
@@ -928,7 +928,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="1"
                         min="0"
-                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.basicEarned === 0 ? '' : edit.basicEarned}
+                        readOnly={!!r.earningsBasis || r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} title={r.earningsBasis ? `يُحسب من ${r.earningsBasis.actualWorkDays} يوم حضور + ${r.earningsBasis.paidLeaveDays} إجازة مدفوعة + ${r.earningsBasis.paidFridays} جمعة مستحقة` : undefined} value={edit.basicEarned === 0 ? '' : edit.basicEarned}
                         placeholder="0.00"
                         onChange={(e) =>
                           handleFieldChange(
