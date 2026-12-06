@@ -1075,7 +1075,10 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
         expect(payslip.basicEarned).toBe('900.000');
         expect(payslip.attendanceEarnings).toBe('30.000');
         expect(payslip.allowancesEarned).toBe('100.000');
-        expect(payslip.totalEarnings).toBe('130.000');
+        expect(payslip.totalEarnings).toBe('1000.000');
+        expect(payslip.unpaidDeduction).toBe('870.000');
+        expect(payslip.totalDeductions).toBe('870.000');
+        expect(payslip.netPay).toBe('130.000');
       }
     });
 

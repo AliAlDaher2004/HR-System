@@ -84,8 +84,8 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
         </div>
         <div className="payslip-details-row grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white px-3 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-bold text-slate-700">أيام الدوام:</span>
-            <span className="font-mono font-bold">{payslip.workedDays} يوم</span>
+            <span className="font-bold text-slate-700">القسم:</span>
+            <span className="font-semibold">{payslip.department || '-'}</span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-bold text-slate-700">رقم الهوية:</span>
@@ -116,20 +116,7 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
                   <td className="py-1 px-3 text-slate-800">الراتب الأساسي</td>
                   <td className="py-1 px-3 font-mono text-left font-semibold">{formatVal(payslip.basicEarned)}</td>
                 </tr>
-                {payslip.hasAttendanceBasis && <>
-                  <tr>
-                    <td className="py-1 px-3 text-slate-800">حضور فعلي / أيام مستحقة</td>
-                    <td className="py-1 px-3 font-mono text-left">{payslip.actualWorkDays} / {payslip.payableDays}</td>
-                  </tr>
-                  <tr>
-                    <td className="py-1 px-3 text-slate-800">إجازات مدفوعة / جمعات مستحقة</td>
-                    <td className="py-1 px-3 font-mono text-left">{payslip.paidLeaveDays} / {payslip.paidFridays}</td>
-                  </tr>
-                  <tr className="bg-emerald-50">
-                    <td className="py-1 px-3 text-emerald-900 font-bold">أجر الأيام المستحقة</td>
-                    <td className="py-1 px-3 font-mono text-left font-bold">{Number(payslip.attendanceEarnings).toFixed(3)}</td>
-                  </tr>
-                </>}
+
                 <tr className="hover:bg-slate-50">
                   <td className="py-1 px-3 text-slate-800">مكافأة مواصلات أيام عمل</td>
                   <td className="py-1 px-3 font-mono text-left">{formatVal(payslip.allowancesEarned)}</td>
@@ -189,12 +176,19 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
                   <td className="py-1 px-3 font-mono text-left font-semibold text-rose-800">{formatVal(payslip.loanDeduction)}</td>
                 </tr>
                 <tr className="hover:bg-slate-50">
-                  <td className="py-1 px-3 text-slate-800">عدد أيام الغياب</td>
-                  <td className="py-1 px-3 font-mono text-left">{payslip.unpaidDays && Number(payslip.unpaidDays) > 0 ? payslip.unpaidDays : '-'}</td>
+                  <td className="py-1 px-3 text-slate-800">{payslip.hasAttendanceBasis ? 'أيام الخصم (غير مدفوعة)' : 'عدد أيام الغياب'}</td>
+                  <td className="py-1 px-3 font-mono text-left">{Number(payslip.unpaidDays).toFixed(2)}</td>
                 </tr>
                 <tr className="hover:bg-slate-50">
-                  <td className="py-1 px-3 text-slate-800">خصم الغياب</td>
-                  <td className="py-1 px-3 font-mono text-left">{formatVal(payslip.unpaidDeduction)}</td>
+                  <td className="py-1 px-3 text-slate-800">{payslip.hasAttendanceBasis ? 'أجر اليوم (الأساسي ÷ 30)' : 'أجر يوم الغياب'}</td>
+                  <td className="py-1 px-3 font-mono text-left">{payslip.unpaidDayRate}</td>
+                </tr>
+                <tr className="bg-rose-50">
+                  <td className="py-1 px-3 text-rose-900 font-bold">
+                    خصم الغياب / الأيام غير المدفوعة
+                    <span className="block text-[10px] font-normal text-slate-600">أيام الخصم × أجر اليوم، مع تسوية التقريب</span>
+                  </td>
+                  <td className="py-1 px-3 font-mono text-left font-bold text-rose-900">{Number(payslip.unpaidDeduction).toFixed(3)}</td>
                 </tr>
                 <tr className="hover:bg-slate-50">
                   <td className="py-1 px-3 text-slate-800">ساعات مغادرة</td>

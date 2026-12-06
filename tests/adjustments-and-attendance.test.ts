@@ -252,11 +252,12 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     expect(parseFloat(payslip.deliveryAllowance)).toBe(5);
     expect(parseFloat(payslip.otherDeductions)).toBe(10); // daily penalty only
 
-    // basic (26.667) + transport (50) + delivery (5) + bonus (30) = 111.667 earnings
-    // deductions = 10 (penalties)
-    // net = 111.667 - 10 = 101.667
-    expect(parseFloat(payslip.totalEarnings)).toBe(111.667);
-    expect(parseFloat(payslip.totalDeductions)).toBe(10);
+    // Receipt lists full basic (400) + transport (50) + delivery (5) + bonus (30) = 485.
+    // Receipt deductions include the already-excluded basic (373.333) and penalties (10).
+    // Net remains 101.667; this is a presentation reclassification.
+    expect(parseFloat(payslip.totalEarnings)).toBe(485);
+    expect(parseFloat(payslip.unpaidDeduction)).toBe(373.333);
+    expect(parseFloat(payslip.totalDeductions)).toBe(383.333);
     expect(parseFloat(payslip.netPay)).toBe(101.667);
   });
 
@@ -323,8 +324,9 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     expect(parseFloat(payslip.earlyDepartureHours || '0')).toBe(2);
     expect(parseFloat(payslip.lateHours || '0')).toBe(1);
 
-    // Check gross: 26.667 + 30 + 3 + 15 + 10 + 49.995
-    expect(parseFloat(payslip.totalEarnings)).toBeCloseTo(134.662, 3);
+    // Printed gross uses full basic: 400 + 30 + 3 + 15 + 10 + 49.995.
+    expect(parseFloat(payslip.totalEarnings)).toBeCloseTo(507.995, 3);
+    expect(parseFloat(payslip.unpaidDeduction)).toBe(373.333);
   });
 
   it('6. should support bulk loan registration and multi-month long-term loan installments deducting accurately per month in payroll', async () => {

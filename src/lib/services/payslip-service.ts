@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { UserSession, assertCanViewFinancials } from '../auth/rbac';
 import { getPayrollById, getPayrolls, resolvePayrollCalculation } from './payroll-service';
 import { getSystemSettings } from './settings-service';
+import { payslipPresentation } from '../utils/payslip-presentation';
 
 export interface PayslipData {
   companyName: string;
@@ -54,6 +55,7 @@ export interface PayslipData {
 
 function formatPayslip(record: any, employee: any, settings: any, approverName: string): PayslipData {
   const calc = resolvePayrollCalculation(record, employee);
+  const presentation = payslipPresentation(calc, record.earningsBasis);
   return {
     companyName: settings?.companyName || 'الشركة', country: settings?.country || 'المملكة الأردنية الهاشمية',
     currency: record.currency || 'JOD', employeeNo: employee?.employeeNo || 'N/A', employeeName: employee?.name || 'N/A',
@@ -70,12 +72,12 @@ function formatPayslip(record: any, employee: any, settings: any, approverName: 
     allowancesEarned: calc.allowancesEarned.toFixed(3), deliveryAllowance: calc.deliveryAllowance.toFixed(3),
     tipsGratuities: calc.gratuities.toFixed(3), otHours: calc.otHours.toFixed(2), otRate: calc.otRate.toFixed(3),
     otTotal: calc.otTotal.toFixed(3), otherAdditions: calc.otherAdditions.toFixed(3),
-    socialSecurityDeduction: calc.socialSecurityDeduction.toFixed(3), unpaidDays: calc.unpaidDays.toFixed(2),
-    unpaidDayRate: calc.unpaidDayRate.toFixed(3), unpaidDeduction: calc.unpaidDeduction.toFixed(3),
+    socialSecurityDeduction: calc.socialSecurityDeduction.toFixed(3), unpaidDays: presentation.unpaidDays.toFixed(2),
+    unpaidDayRate: presentation.unpaidDayRate.toFixed(record.earningsBasis ? 6 : 3), unpaidDeduction: presentation.unpaidDeduction.toFixed(3),
     lateHours: (calc.lateMinutes / 60).toFixed(2), lateDeduction: calc.lateDeduction.toFixed(3),
     earlyDepartureHours: (calc.earlyDepartureMinutes / 60).toFixed(2), earlyDepartureDeduction: calc.earlyDepartureDeduction.toFixed(3),
     otherDeductions: calc.otherDeductions.toFixed(3), loanDeduction: calc.loanDeduction.toFixed(3),
-    totalEarnings: calc.grossPay.toFixed(3), totalDeductions: calc.totalDeductions.toFixed(3), netPay: calc.netPreview.toFixed(3),
+    totalEarnings: presentation.grossPay.toFixed(3), totalDeductions: presentation.totalDeductions.toFixed(3), netPay: calc.netPreview.toFixed(3),
     status: record.status, approvedBy: approverName,
     approvedAt: record.approvedAt ? new Date(record.approvedAt).toISOString().slice(0, 10) : null,
     paymentMethod: record.paymentMethod, paymentReference: record.paymentReference,
