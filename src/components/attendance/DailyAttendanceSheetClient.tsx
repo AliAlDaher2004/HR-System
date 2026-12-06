@@ -9,6 +9,7 @@ import { ActionMenu } from '@/components/ui/ActionMenu';
 import type { EmployeeAttendanceRow } from '@/lib/types/attendance';
 import { CalendarDays, ChevronRight, ChevronLeft, Search, Printer, Check, LockKeyhole } from 'lucide-react';
 import { formatDurationArabic, calculateEarlyDepartureMinutes, calculateLateMinutes } from '@/lib/utils/time';
+import { MonthlyAttendancePrintLink } from './MonthlyAttendancePrintLink';
 import { getEmployeeShiftCode } from '@/lib/utils/shift';
 
 interface DailyAttendanceSheetClientProps {
@@ -641,7 +642,10 @@ export function DailyAttendanceSheetClient({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div><h1 className="page-heading">الحضور والدوام</h1><p className="page-description">سجل حضور الموظفين والإجازات، وتابع حالة كل يوم من مكان واحد.</p></div>
-        <Link href={`/attendance/print?date=${selectedDate}`} prefetch={false} className="win-btn"><Printer size={16} />طباعة السجل</Link>
+        <div className="flex flex-wrap items-end gap-3">
+          <Link href={`/attendance/print?date=${selectedDate}`} prefetch={false} className="win-btn"><Printer size={16} />طباعة اليوم</Link>
+          <MonthlyAttendancePrintLink key={selectedDate.slice(0, 7)} defaultMonth={selectedDate.slice(0, 7)} />
+        </div>
       </div>
       {feedback && <div role={feedback.type === 'error' ? 'alert' : 'status'} className={`flex items-center justify-between gap-3 rounded-xl border p-3 text-sm ${feedback.type === 'success' ? 'border-emerald-100 bg-emerald-50 text-emerald-800' : 'border-rose-100 bg-rose-50 text-rose-800'}`}>
         <span>{feedback.message}</span><button type="button" onClick={() => setFeedback(null)} aria-label="إغلاق التنبيه" className="px-2 text-lg">×</button>

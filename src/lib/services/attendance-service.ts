@@ -1,5 +1,6 @@
 import { getDb, schema } from '../../db';
 import { getSystemSettings } from './settings-service';
+import { monthPeriod } from '../utils/month-period';
 import { eq, and, sql, desc, gte, lte, getTableColumns } from 'drizzle-orm';
 import { UserSession, RBAC, AuthorizationError, requireRole, assertCanApproveAttendance } from '../auth/rbac';
 import { logAuditEvent } from '../auth/audit';
@@ -198,6 +199,28 @@ export async function getAttendanceRecords(
     : await query.orderBy(desc(schema.attendance.workDate));
 }
 
+function attendanceSheetRow(row: any, settings: any, balanceMap = new Map<string, any>(), mayViewBalances = false) {
+  const remaining = (balance: any) => balance ? Math.max(0, Math.round((Number(balance.openingDays) + Number(balance.grantedDays) + Number(balance.adjustmentDays) - Number(balance.usedDays)) * 100) / 100) : 0;
+  const defaultStart = settings?.defaultWorkStartTime || '08:00:00';
+  const defaultEnd = settings?.defaultWorkEndTime || '17:00:00';
+  const emp = row.employee, att = row.attendance;
+  const schedIn = att?.scheduledIn || emp.workStartTime || defaultStart;
+  const shift = detectShift(schedIn.slice(0, 5), att?.scheduledIn || emp.workStartTime, emp.workEndTime, settings);
+  const isEvening = getEmployeeShiftCode(schedIn) === 'EVENING';
+  const sick = balanceMap.get(`${emp.id}:SICK`), annual = balanceMap.get(`${emp.id}:ANNUAL`);
+  return {
+    employee: emp, attendance: att || null, leaveType: row.leaveType || null, isLocked: row.isLocked,
+    sickRemaining: mayViewBalances ? remaining(sick) : null, annualRemaining: mayViewBalances ? remaining(annual) : null,
+    hasSickBalance: !!sick, hasAnnualBalance: !!annual, scheduledIn: schedIn, scheduledOut: shift.schedEnd || defaultEnd,
+    breakMinutes: att?.breakMinutes ?? (isEvening ? (emp.breakMinutes != null && emp.breakMinutes !== 60 ? emp.breakMinutes : 0) : (emp.breakMinutes ?? settings?.defaultBreakMinutes ?? 60)),
+    isMarked: !!att, status: att?.status || 'DRAFT', attendanceType: att?.attendanceType || null,
+    lateMinutes: att?.lateMinutes ?? 0, workedMinutes: att?.workedMinutes ?? 0,
+    earlyDeparture: att?.earlyDeparture ?? false, earlyDepartureMinutes: att?.earlyDepartureMinutes ?? 0,
+    approvedOtHours: Number(att?.approvedOtHours || 0), penaltyAmount: Number(att?.penaltyAmount || 0),
+    penaltyReason: att?.penaltyReason || null, deliveryAllowance: Number(att?.deliveryAllowance || 0), deliveryReason: att?.deliveryReason || null,
+  };
+}
+
 export async function getDailyAttendanceSheet(actor: UserSession, workDate: string, department?: string, employeeId?: string) {
   const db = getDb();
   const rowsQuery = db.select({
@@ -228,27 +251,45 @@ export async function getDailyAttendanceSheet(actor: UserSession, workDate: stri
     .groupBy(schema.leaveBalances.id) : Promise.resolve([]);
   const [settings, rows, balances] = await Promise.all([getSystemSettings(), rowsQuery, balancesQuery]);
   const balanceMap = new Map<string, any>(balances.map((b: any) => [`${b.employeeId}:${b.leaveType}`, b]));
-  const remaining = (balance: any) => balance ? Math.max(0, Math.round((Number(balance.openingDays) + Number(balance.grantedDays) + Number(balance.adjustmentDays) - Number(balance.usedDays)) * 100) / 100) : 0;
-  const defaultStart = settings?.defaultWorkStartTime || '08:00:00';
-  const defaultEnd = settings?.defaultWorkEndTime || '17:00:00';
-  return rows.map((row: any) => {
-    const emp = row.employee, att = row.attendance;
-    const schedIn = att?.scheduledIn || emp.workStartTime || defaultStart;
-    const shift = detectShift(schedIn.slice(0, 5), att?.scheduledIn || emp.workStartTime, emp.workEndTime, settings);
-    const isEvening = getEmployeeShiftCode(schedIn) === 'EVENING';
-    const sick = balanceMap.get(`${emp.id}:SICK`), annual = balanceMap.get(`${emp.id}:ANNUAL`);
-    return {
-      employee: emp, attendance: att || null, leaveType: row.leaveType || null, isLocked: row.isLocked,
-      sickRemaining: mayViewBalances ? remaining(sick) : null, annualRemaining: mayViewBalances ? remaining(annual) : null,
-      hasSickBalance: !!sick, hasAnnualBalance: !!annual, scheduledIn: schedIn, scheduledOut: shift.schedEnd || defaultEnd,
-      breakMinutes: att?.breakMinutes ?? (isEvening ? (emp.breakMinutes != null && emp.breakMinutes !== 60 ? emp.breakMinutes : 0) : (emp.breakMinutes ?? settings?.defaultBreakMinutes ?? 60)),
-      isMarked: !!att, status: att?.status || 'DRAFT', attendanceType: att?.attendanceType || null,
-      lateMinutes: att?.lateMinutes ?? 0, workedMinutes: att?.workedMinutes ?? 0,
-      earlyDeparture: att?.earlyDeparture ?? false, earlyDepartureMinutes: att?.earlyDepartureMinutes ?? 0,
-      approvedOtHours: Number(att?.approvedOtHours || 0), penaltyAmount: Number(att?.penaltyAmount || 0),
-      penaltyReason: att?.penaltyReason || null, deliveryAllowance: Number(att?.deliveryAllowance || 0), deliveryReason: att?.deliveryReason || null,
-    };
-  });
+  return rows.map((row: any) => attendanceSheetRow(row, settings, balanceMap, mayViewBalances));
+}
+
+/** Read-only batch report: one attendance query for the entire month. */
+export async function getMonthlyAttendancePrintSheets(actor: UserSession, month: string, filters?: {
+  shift?: 'ALL' | 'MORNING' | 'EVENING'; department?: string;
+}) {
+  requireRole(actor, ['ADMIN', 'HR', 'ACCOUNTANT', 'SUPERVISOR']);
+  const period = monthPeriod(month);
+  const db = getDb();
+  const [settings, records] = await Promise.all([
+    getSystemSettings(),
+    db.select({
+      workDate: sql<string>`to_char(calendar.work_date, 'YYYY-MM-DD')`,
+      employee: { id: schema.employees.id, employeeNo: schema.employees.employeeNo, name: schema.employees.name,
+        department: schema.employees.department, employmentType: schema.employees.employmentType,
+        workStartTime: schema.employees.workStartTime, workEndTime: schema.employees.workEndTime, breakMinutes: schema.employees.breakMinutes },
+      attendance: getTableColumns(schema.attendance),
+      leaveType: schema.leaveBalances.leaveType,
+    }).from(schema.employees)
+      .innerJoin(sql`generate_series(${period.startDate}::timestamp, ${period.endDate}::timestamp, interval '1 day') AS calendar(work_date)`, sql`TRUE`)
+      .leftJoin(schema.attendance, and(eq(schema.attendance.employeeId, schema.employees.id), sql`${schema.attendance.workDate} = calendar.work_date::date`))
+      .leftJoin(schema.leaveRequests, eq(schema.leaveRequests.id, schema.attendance.leaveId))
+      .leftJoin(schema.leaveBalances, eq(schema.leaveBalances.id, schema.leaveRequests.balanceId))
+      .where(and(sql`${schema.employees.startDate} <= calendar.work_date::date`,
+        filters?.department ? eq(schema.employees.department, filters.department) : undefined,
+        sql`(${schema.employees.endDate} IS NULL OR ${schema.employees.endDate} >= calendar.work_date::date OR ${schema.attendance.id} IS NOT NULL)`,
+        sql`(${schema.employees.status} = 'ACTIVE' OR (${schema.employees.endDate} IS NOT NULL AND ${schema.employees.endDate} >= calendar.work_date::date) OR ${schema.attendance.id} IS NOT NULL)`))
+      .orderBy(sql`calendar.work_date`, schema.employees.department, schema.employees.employeeNo),
+  ]);
+  const days = period.dates.map(workDate => ({ workDate, rows: [] as ReturnType<typeof attendanceSheetRow>[] }));
+  const map = new Map(days.map(day => [day.workDate, day.rows]));
+  for (const record of records) {
+    const row = attendanceSheetRow(record, settings);
+    if (filters?.shift && filters.shift !== 'ALL' && getEmployeeShiftCode(row.scheduledIn) !== filters.shift) continue;
+    map.get(record.workDate)?.push(row);
+  }
+  const departments = [...new Set<string>(records.map((row: any) => String(row.employee.department)))].sort();
+  return { month, ...period, settings, days, departments };
 }
 
 export async function markPresent(
