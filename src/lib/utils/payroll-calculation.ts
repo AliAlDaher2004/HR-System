@@ -1,4 +1,5 @@
 import { attendanceBasic, type PayrollEarningsBasis } from './payroll-earnings';
+import { calculateSocialSecurityDeduction } from './social-security';
 
 export interface NetCalculationResult {
   employmentType?: 'PERMANENT' | 'PROBATIONARY' | 'DAILY_WORKER';
@@ -113,7 +114,7 @@ export function computeNetPayroll(values: {
 
   // Social Security: 7.5% of basic salary if registered
   const isSocialSecurity = values.socialSecurityRegistered || false;
-  const socialSecurityDeduction = isSocialSecurity ? Math.round(attendanceEarnings * 0.075 * 1000) / 1000 : 0;
+  const socialSecurityDeduction = calculateSocialSecurityDeduction(basicEarned, isSocialSecurity);
 
   const totalEarnings = isDailyWorker
     ? dailyEarnings + gratuities + deliveryAllowance + otTotal + otherAdditions

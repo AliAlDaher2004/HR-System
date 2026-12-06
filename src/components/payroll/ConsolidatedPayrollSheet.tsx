@@ -115,7 +115,7 @@ export function ConsolidatedPayrollSheet({
     }
   }, [selectedType]);
 
-  const formatVal = (val: number) => (val > 0 ? val.toFixed(3) : '-');
+  const formatVal = (val: number) => (val !== 0 ? val.toFixed(3) : '-');
 
   // Compute column totals for the displayed sheet
   const totals = useMemo(() => {

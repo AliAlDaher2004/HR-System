@@ -4,6 +4,7 @@ import React, { useState, useMemo, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Badge, Button } from '@/components/ui';
+import { calculateSocialSecurityDeduction } from '@/lib/utils/social-security';
 import { MonthlyAdjustmentRow, SaveAdjustmentItem } from '@/lib/services/payroll-service';
 
 interface PayrollAdjustmentsClientProps {
@@ -184,7 +185,7 @@ export function PayrollAdjustmentsClient({
         const emp = initialRows.find((r) => r.employeeId === empId);
         if (emp?.socialSecurityRegistered) {
           const numBasic = Number(value) || 0;
-          updated.socialSecurity = Math.round(numBasic * 0.075 * 1000) / 1000;
+          updated.socialSecurity = calculateSocialSecurityDeduction(numBasic, true);
         }
       }
 
@@ -274,7 +275,7 @@ export function PayrollAdjustmentsClient({
       const grossEarnings = Math.round((attendanceEarnings + allowancesEarned + deliveryAllowance + bonus + otherAdditions + otTotal) * 1000) / 1000;
 
       // Deductions
-      const socialSecurity = Number(edit.socialSecurity) || 0;
+      const socialSecurity = calculateSocialSecurityDeduction(basicEarned, r.socialSecurityRegistered);
       const loans = Number(edit.loans) || 0;
       const unpaidDays = Number(edit.unpaidDays) || 0;
       const unpaidDeduction = r.employmentType === 'DAILY_WORKER' || r.earningsBasis ? 0 : Math.round(unpaidDays * (basicEarned / 30) * 1000) / 1000;
@@ -482,7 +483,7 @@ export function PayrollAdjustmentsClient({
         bonusReason: edit.bonusReason?.trim() || undefined,
         otherAdditions: Number(edit.otherAdditions) || 0,
         otHours: Number(edit.otHours) || 0,
-        socialSecurityDeduction: Number(edit.socialSecurity) || 0,
+        socialSecurityDeduction: calculateSocialSecurityDeduction(r.earningsBasis?.monthlyBasic ?? Number(edit.basicEarned || 0), r.socialSecurityRegistered),
         loanDeduction: Number(edit.loans) || 0,
         unpaidDays: Number(edit.unpaidDays) || 0,
         earlyDepartureHours: Number(edit.earlyDepartureHours) || 0,
@@ -1088,21 +1089,14 @@ export function PayrollAdjustmentsClient({
                       {r.grossEarnings.toFixed(3)}
                     </td>
 
-                    {/* 9. Social Security (Editable / Auto) */}
+                    {/* 9. Social Security (fixed basic × 7.5%) */}
                     <td className="p-1 border-l border-slate-200 text-center font-mono bg-rose-50/20">
                       <input
                         type="number"
-                        step="0.01"
+                        step="0.001"
                         min="0"
-                        readOnly={r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} value={edit.socialSecurity === 0 ? '' : edit.socialSecurity}
+                        readOnly title="7.5% من الراتب الأساسي الثابت، وفق تاريخ التسجيل بالضمان" value={r.socialSecurity.toFixed(3)}
                         placeholder="-"
-                        onChange={(e) =>
-                          handleFieldChange(
-                            r.employeeId,
-                            'socialSecurity',
-                            e.target.value === '' ? 0 : parseFloat(e.target.value) || 0
-                          )
-                        }
                         className="win-input font-mono font-bold text-[11px] w-14 px-1 py-0.5 text-center border border-slate-300 bg-white text-slate-800"
                       />
                     </td>
