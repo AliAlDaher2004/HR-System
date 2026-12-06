@@ -3,7 +3,7 @@ import { PayslipData } from '@/lib/services/payslip-service';
 
 export function SmartLinesHeader() {
   return (
-    <div className="w-full pb-2 mb-2.5 border-b-2 border-slate-900">
+    <div className="payslip-header w-full pb-2 mb-2.5 border-b-2 border-slate-900">
       <div className="flex justify-between items-center">
         {/* Left Side: Smart Lines Logo */}
         <div className="flex flex-col items-start" dir="ltr">
@@ -64,60 +64,49 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
       {/* 1. Header */}
       <SmartLinesHeader />
 
-      {/* 2. Structured Metadata Box (2 Rows, Never Wraps) */}
-      <div className="border-2 border-slate-700 text-xs mb-3 divide-y divide-slate-300 rounded overflow-hidden">
-        {/* Row 1: Employee No, Employee Name, Period */}
-        <div className="grid grid-cols-12 divide-x divide-x-reverse divide-slate-300 bg-slate-50 p-2 items-center text-xs">
-          <div className="col-span-3 px-2 flex items-center justify-between">
+      {/* Full-width name can wrap without displacing the period or employee number. */}
+      <div className="payslip-metadata border-2 border-slate-700 text-xs mb-3 divide-y divide-slate-300 rounded">
+        <div className="flex items-start gap-2 bg-slate-50 px-3 py-2">
+          <span className="font-bold text-slate-700 whitespace-nowrap pt-0.5">اسم الموظف:</span>
+          <span className="payslip-employee-name min-w-0 font-black text-slate-900 text-sm leading-relaxed whitespace-normal" style={{ overflowWrap: 'anywhere' }}>{payslip.employeeName}</span>
+        </div>
+        <div className="payslip-period-row grid grid-cols-1 sm:grid-cols-3 gap-2 bg-white px-3 py-2 items-center">
+          <div className="flex items-center gap-2">
             <span className="font-bold text-slate-700 whitespace-nowrap">الرقم الوظيفي:</span>
-            <span className="font-mono font-bold text-sm bg-white px-2 py-0.5 border border-slate-400 rounded">
-              {payslip.employeeNo}
-            </span>
+            <span className="font-mono font-bold bg-white px-2 py-0.5 border border-slate-400 rounded">{payslip.employeeNo}</span>
           </div>
-          <div className="col-span-4 px-3 flex items-center gap-1.5 min-w-0">
-            <span className="font-bold text-slate-700 whitespace-nowrap">اسم الموظف:</span>
-            <span className="font-black text-slate-900 text-sm truncate">{payslip.employeeName}</span>
-          </div>
-          <div
-            className="col-span-5 px-3 flex items-center justify-between gap-1"
-            style={{ whiteSpace: 'nowrap' }}
-          >
+          <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
             <span className="font-bold text-slate-700 whitespace-nowrap">فترة الكشف:</span>
-            <span
-              className="font-mono font-bold text-xs bg-blue-50 px-2.5 py-0.5 rounded border border-blue-200 text-blue-950 tracking-tight"
-              style={{ whiteSpace: 'nowrap' }}
-            >
-              من {payslip.periodStart} إلى {payslip.periodEnd}
+            <span className="font-mono font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200 text-blue-950">
+              من <bdi>{payslip.periodStart}</bdi> إلى <bdi>{payslip.periodEnd}</bdi>
             </span>
           </div>
         </div>
-
-        {/* Row 2: Worked Days, National ID, Insurance No, Social Security */}
-        <div className="grid grid-cols-12 divide-x divide-x-reverse divide-slate-300 bg-white p-2 items-center text-xs">
-          <div className="col-span-3 px-2 flex items-center justify-between">
-            <span className="font-bold text-slate-700 whitespace-nowrap">أيام الدوام:</span>
-            <span className="font-mono font-bold text-sm text-slate-900">{payslip.workedDays} يوم</span>
+        <div className="payslip-details-row grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-slate-700">أيام الدوام:</span>
+            <span className="font-mono font-bold">{payslip.workedDays} يوم</span>
           </div>
-          <div className="col-span-3 px-3 flex items-center justify-between">
-            <span className="font-bold text-slate-700 whitespace-nowrap">رقم الهوية:</span>
-            <span className="font-mono font-semibold text-slate-800">{payslip.nationalId || '-'}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-slate-700">رقم الهوية:</span>
+            <span className="font-mono">{payslip.nationalId || '-'}</span>
           </div>
-          <div className="col-span-3 px-3 flex items-center justify-between">
-            <span className="font-bold text-slate-700 whitespace-nowrap">رقم التأمين:</span>
-            <span className="font-mono font-semibold text-slate-800">{payslip.insuranceNo || '-'}</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-slate-700">رقم التأمين:</span>
+            <span className="font-mono">{payslip.insuranceNo || '-'}</span>
           </div>
-          <div className="col-span-3 px-3 flex items-center justify-between">
-            <span className="font-bold text-slate-700 whitespace-nowrap">نسبة الضمان:</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-slate-700">نسبة الضمان:</span>
             <span className="font-mono font-bold text-blue-900">{payslip.socialSecurityRate || '0.00%'}</span>
           </div>
         </div>
       </div>
 
       {/* 3. Two-Column Itemized Additions & Deductions Tables */}
-      <div className="grid grid-cols-2 gap-3 text-xs">
+      <div className="payslip-earnings-grid grid grid-cols-2 gap-3 text-xs">
         {/* Additions Table (Right in RTL) */}
-        <div className="border-2 border-slate-700 rounded-sm overflow-hidden flex flex-col justify-between">
-          <div>
+        <div className="payslip-ledger-panel border-2 border-slate-700 rounded-sm overflow-hidden flex flex-col justify-between">
+          <div className="payslip-ledger-content">
             <div className="bg-[#0A246A] text-white py-1.5 px-3 font-bold text-center text-xs tracking-wide">
               الإضافات
             </div>
@@ -184,8 +173,8 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
         </div>
 
         {/* Deductions Table (Left in RTL) */}
-        <div className="border-2 border-slate-700 rounded-sm overflow-hidden flex flex-col justify-between">
-          <div>
+        <div className="payslip-ledger-panel border-2 border-slate-700 rounded-sm overflow-hidden flex flex-col justify-between">
+          <div className="payslip-ledger-content">
             <div className="bg-[#0A246A] text-white py-1.5 px-3 font-bold text-center text-xs tracking-wide">
               الخصومات
             </div>
@@ -238,7 +227,7 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
       </div>
 
       {/* 4. Net Payable Box */}
-      <div className="mt-3 bg-[#0A246A] text-white py-2 px-4 rounded font-bold flex justify-between items-center text-xs md:text-sm shadow-sm border border-slate-800">
+      <div className="payslip-net-box mt-3 bg-[#0A246A] text-white py-2 px-4 rounded font-bold flex justify-between items-center text-xs md:text-sm shadow-sm border border-slate-800">
         <span className="tracking-wide">اجمالي الراتب المستحق للصرف (الصافي النهائي)</span>
         <div className="flex items-baseline gap-1">
           <span className="font-mono text-base md:text-lg font-black text-amber-300">
@@ -249,7 +238,7 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
       </div>
 
       {/* 5. Signatures Section */}
-      <div className="mt-4 pt-3 border-t-2 border-slate-800 text-xs text-slate-800">
+      <div className="payslip-signatures mt-4 pt-3 border-t-2 border-slate-800 text-xs text-slate-800">
         <div className="grid grid-cols-3 text-center font-bold gap-4">
           <div className="space-y-2 bg-slate-50/60 p-2 rounded border border-slate-300">
             <div className="text-slate-900 font-extrabold">توقيع المستلم</div>
