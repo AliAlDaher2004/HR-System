@@ -5,7 +5,7 @@ import { computeNetPayroll } from '../src/lib/utils/payroll-calculation';
 import { getDb, getPglite, schema } from '../src/db';
 import { runMigrations } from '../src/db/migrate';
 import { createPayrollDraft, refreshPayrollDraft, updatePayrollDraft, approvePayroll, unapprovePayroll, getPayrollById,
-  getPayrolls, getMonthlyPayrollAdjustmentSheet } from '../src/lib/services/payroll-service';
+  getPayrolls, getMonthlyPayrollAdjustmentSheet, resolvePayrollCalculation } from '../src/lib/services/payroll-service';
 import { getPayslipData } from '../src/lib/services/payslip-service';
 import type { UserSession } from '../src/lib/auth/rbac';
 
@@ -67,11 +67,35 @@ describe('Actual attendance and the fourteen-day Friday threshold', () => {
     const result = attendanceEarningsBasis(400, '2026-01-01', null, '2026-11-01', '2026-11-30', worked(8));
     expect(attendanceBasic(result)).toBe(106.667);
   });
+  it.each([[550, 146.667], [500, 133.333], [290, 77.333]])('keeps contract basic %s fixed while paying %s for eight days', (monthlyBasic, earned) => {
+    const earningsBasis = attendanceEarningsBasis(monthlyBasic, '2026-01-01', null, '2026-11-01', '2026-11-30', worked(8));
+    const result = computeNetPayroll({ basicEarned: 999, earningsBasis, allowancesEarned: 0 });
+    expect(result.basicEarned).toBe(monthlyBasic);
+    expect(result.attendanceEarnings).toBe(earned);
+    expect(result.grossPay).toBe(earned);
+    expect(result.netPreview).toBe(earned);
+  });
+  it('presents fixed contract basic for older finalized snapshots without changing frozen financial amounts', () => {
+    const earningsBasis = attendanceEarningsBasis(550, '2026-01-01', null, '2026-11-01', '2026-11-30', worked(8));
+    const calculation: any = computeNetPayroll({ basicEarned: 146.667, allowancesEarned: 30 });
+    delete calculation.attendanceEarnings; // Snapshot format before separating the two amounts
+    const record = { status: 'PAID', earningsBasis, netPay: '176.667', calculationSnapshot: { version: 1, calculation } };
+    const before = JSON.stringify(record);
+    const resolved = resolvePayrollCalculation(record);
+    expect(resolved.basicEarned).toBe(550);
+    expect(resolved.attendanceEarnings).toBe(146.667);
+    expect(resolved.grossPay).toBe(calculation.grossPay);
+    expect(resolved.totalDeductions).toBe(calculation.totalDeductions);
+    expect(resolved.netPreview).toBe(176.667);
+    expect(JSON.stringify(record)).toBe(before);
+  });
   it('never charges the excluded absence days again, while preserving overtime and other deductions', () => {
     const earningsBasis = basis(worked(8));
     const calc = computeNetPayroll({ basicEarned: attendanceBasic(earningsBasis), earningsBasis, allowancesEarned: 30,
       unpaidDays: 4, unpaidDayRate: 9.667, otHours: 2, otRate: 0, loanDeduction: 10, lateDeduction: 1,
       otherDeductions: 2, otherAdditions: 5 });
+    expect(calc.basicEarned).toBe(290);
+    expect(calc.attendanceEarnings).toBe(77.333);
     expect(calc.unpaidDeduction).toBe(0);
     expect(calc.otRate).toBe(2.417);
     expect(calc.netPreview).toBe(104.167);
@@ -94,10 +118,11 @@ beforeAll(async () => {
 describe('Payroll policy across creation, editing, refresh, approval and reports', () => {
   it('derives basic from attendance and preserves manually entered financial adjustments', async () => {
     const created = await createPayrollDraft(admin, { employeeId, year: 2026, month: 11, basicEarned: 999, allowancesEarned: 25 });
-    expect(created.basicEarned).toBe('77.333');
+    expect(created.basicEarned).toBe('290.000');
+    expect(created.attendanceEarnings).toBe('77.333');
     await db.update(schema.payroll).set({ otRate: '3.500', otHours: '2.00' }).where(eq(schema.payroll.id, created.id));
     const updated = await updatePayrollDraft(admin, { payrollId: created.id, basicEarned: 999, otherAdditions: 5, loanDeduction: 10, otherDeductions: 2 });
-    expect(updated.basicEarned).toBe('77.333');
+    expect(updated.basicEarned).toBe('290.000');
     expect(updated.otRate).toBe('3.500');
     expect(updated.allowancesEarned).toBe('25.000');
     const detail = await getPayrollById(admin, created.id);
@@ -105,7 +130,8 @@ describe('Payroll policy across creation, editing, refresh, approval and reports
     expect((await getPayslipData(admin, created.id)).netPay).toBe(detail.netPreview);
     expect((await getPayrolls(admin, { month: '2026-11' }))[0].netPreview).toBe(detail.netPreview);
     const row = (await getMonthlyPayrollAdjustmentSheet(admin, '2026-11')).rows.find(row => row.employeeId === employeeId)!;
-    expect(row.basicEarned).toBe(77.333);
+    expect(row.basicEarned).toBe(290);
+    expect(row.attendanceEarnings).toBe(77.333);
     expect(row.otRate).toBe(3.5);
     expect(row.earningsBasis?.actualWorkDays).toBe(8);
     expect(row.netPreview).toBe(102.333);
@@ -114,11 +140,13 @@ describe('Payroll policy across creation, editing, refresh, approval and reports
     const [draft] = await db.select().from(schema.payroll).where(eq(schema.payroll.employeeId, employeeId));
     await db.insert(schema.attendance).values(worked(14).slice(8).map(row => ({ ...row, employeeId })));
     const refreshed = await refreshPayrollDraft(admin, draft.id);
-    expect(refreshed.basicEarned).toBe('154.667');
+    expect(refreshed.basicEarned).toBe('290.000');
+    expect((await getPayrollById(admin, draft.id)).attendanceEarnings).toBe('154.667');
     // Complete attendance is required before approving. Later absences must not create later Friday pay.
     await db.insert(schema.attendance).values(workDates.slice(14).map(workDate => ({ employeeId, workDate, attendanceType: 'ABSENT' as const, unpaidDays: '1' })));
     const approved = await approvePayroll(admin, draft.id);
-    expect(approved.basicEarned).toBe('154.667');
+    expect(approved.basicEarned).toBe('290.000');
+    expect(approved.calculationSnapshot.calculation.attendanceEarnings).toBe(154.667);
     expect(approved.earningsBasis.paidFridays).toBe(2);
     const frozen = (await getPayrollById(admin, draft.id)).netPay;
     await db.update(schema.attendance).set({ attendanceType: 'PRESENT', unpaidDays: '0' }).where(eq(schema.attendance.workDate, workDates[14]));
@@ -131,7 +159,8 @@ describe('Payroll policy across creation, editing, refresh, approval and reports
     expect(stored.calculationSnapshot).toBeNull();
     expect(stored.approvedAt).toBeNull();
     expect(reopened.netPreview).not.toBe(frozen);
-    expect(reopened.basicEarned).toBe('164.333');
+    expect(reopened.basicEarned).toBe('290.000');
+    expect(reopened.attendanceEarnings).toBe('164.333');
     expect(reopened.earningsBasis.includedFridays).toEqual(['2026-11-06', '2026-11-13']);
   });
 });

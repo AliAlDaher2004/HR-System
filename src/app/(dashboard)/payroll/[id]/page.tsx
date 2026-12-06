@@ -306,11 +306,17 @@ export default async function PayrollDetailPage({
             ) : (
               <>
                 <div className="flex justify-between py-1 border-b border-slate-200">
-                  <span className="text-slate-600">{payroll.earningsBasis ? 'الراتب الأساسي المستحق حسب الحضور:' : 'الراتب الأساسي الشهري:'}</span>
+                  <span className="text-slate-600">الراتب الأساسي الشهري الثابت:</span>
                   <span className="font-mono font-bold text-black">
                     {Number(payroll.basicEarned).toFixed(3)} {payroll.currency}
                   </span>
                 </div>
+                {payroll.earningsBasis && (
+                  <div className="flex justify-between py-1 border-b border-slate-200 bg-emerald-50">
+                    <span className="font-bold text-emerald-900">أجر الأيام المستحقة:</span>
+                    <span className="font-mono font-bold text-emerald-900">{Number(payroll.attendanceEarnings).toFixed(3)} {payroll.currency}</span>
+                  </div>
+                )}
                 {payroll.earningsBasis && (
                   <div className="rounded bg-slate-50 p-2 text-slate-700 leading-6">
                     راتب العقد {Number(payroll.earningsBasis.monthlyBasic).toFixed(3)} ÷ 30 × {payroll.earningsBasis.payableDays} يومًا مستحقًا.

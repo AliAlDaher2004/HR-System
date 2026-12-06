@@ -1034,7 +1034,8 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
       });
 
       // One actual Thursday, fewer than 14 actual days: Friday is unpaid. Transport retains its service-day rule.
-      expect(parseFloat(draft.basicEarned)).toBe(9.667);
+      expect(parseFloat(draft.basicEarned)).toBe(290);
+      expect(parseFloat(draft.attendanceEarnings)).toBe(9.667);
       expect(parseFloat(draft.allowancesEarned)).toBe(2);
       expect(parseFloat(draft.grossPay)).toBe(11.667);
     });
@@ -1071,7 +1072,8 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
       const payslip = batchPayslips.find((p) => p.employeeNo === 'EMP-BATCH-PS-01');
       expect(payslip).toBeDefined();
       if (payslip) {
-        expect(payslip.basicEarned).toBe('30.000');
+        expect(payslip.basicEarned).toBe('900.000');
+        expect(payslip.attendanceEarnings).toBe('30.000');
         expect(payslip.allowancesEarned).toBe('100.000');
         expect(payslip.totalEarnings).toBe('130.000');
       }
@@ -1447,7 +1449,8 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
         month: 10,
       });
       expect(parseFloat(draftUnmarked.unpaidDays)).toBe(0);
-      expect(parseFloat(draftUnmarked.basicEarned)).toBe(0);
+      expect(parseFloat(draftUnmarked.basicEarned)).toBe(290);
+      expect(parseFloat(draftUnmarked.attendanceEarnings)).toBe(0);
       expect(parseFloat(draftUnmarked.allowancesEarned)).toBe(30);
 
       // Delete draft to test logging overtime on Friday
@@ -1464,7 +1467,8 @@ describe('HR & Payroll Production Business Rules & Specification Test Suite', ()
       expect(parseFloat(draftWithOt.otHours)).toBe(5);
       expect(parseFloat(draftWithOt.otRate)).toBeCloseTo(2.417, 3);
       expect(parseFloat(draftWithOt.unpaidDays)).toBe(0);
-      expect(parseFloat(draftWithOt.basicEarned)).toBe(0);
+      expect(parseFloat(draftWithOt.basicEarned)).toBe(290);
+      expect(parseFloat(draftWithOt.attendanceEarnings)).toBe(0);
     });
   });
 });

@@ -1,4 +1,4 @@
-import type { PayrollEarningsBasis } from './payroll-earnings';
+import { attendanceBasic, type PayrollEarningsBasis } from './payroll-earnings';
 
 export interface NetCalculationResult {
   employmentType?: 'PERMANENT' | 'PROBATIONARY' | 'DAILY_WORKER';
@@ -6,6 +6,7 @@ export interface NetCalculationResult {
   dailyRate: number;
   dailyEarnings: number;
   basicEarned: number;
+  attendanceEarnings: number;
   allowancesEarned: number;
   deliveryAllowance: number;
   gratuities: number;
@@ -60,7 +61,10 @@ export function computeNetPayroll(values: {
 }): NetCalculationResult {
   const isDailyWorker = values.employmentType === 'DAILY_WORKER';
 
-  const basicEarned = values.basicEarned ?? 0;
+  // Contract basic remains fixed. Only the separate earned amount is prorated.
+  const basis = !isDailyWorker && values.earningsBasis?.policy === 'ACTUAL_ATTENDANCE_14' ? values.earningsBasis : null;
+  const basicEarned = basis?.monthlyBasic ?? values.basicEarned ?? 0;
+  const attendanceEarnings = basis ? attendanceBasic(basis) : basicEarned;
   const otHours = values.otHours ?? 0;
   // Dynamic OT rate: 1 OT hour = 2 normal hours based on basic salary (30 days * 8 hours = 240 hours) -> basic / 120
   // For daily workers (8 hours/day) -> 2 * (dailyRate / 8) = dailyRate / 4
@@ -109,11 +113,11 @@ export function computeNetPayroll(values: {
 
   // Social Security: 7.5% of basic salary if registered
   const isSocialSecurity = values.socialSecurityRegistered || false;
-  const socialSecurityDeduction = isSocialSecurity ? Math.round(basicEarned * 0.075 * 1000) / 1000 : 0;
+  const socialSecurityDeduction = isSocialSecurity ? Math.round(attendanceEarnings * 0.075 * 1000) / 1000 : 0;
 
   const totalEarnings = isDailyWorker
     ? dailyEarnings + gratuities + deliveryAllowance + otTotal + otherAdditions
-    : basicEarned + allowancesEarned + gratuities + deliveryAllowance + otTotal + otherAdditions;
+    : attendanceEarnings + allowancesEarned + gratuities + deliveryAllowance + otTotal + otherAdditions;
 
   const totalDeductions = socialSecurityDeduction + unpaidDeduction + lateDeduction + earlyDepartureDeduction + otherDeductions + loanDeduction;
   const netPreview = Math.round((totalEarnings - totalDeductions) * 1000) / 1000;
@@ -124,6 +128,7 @@ export function computeNetPayroll(values: {
     dailyRate,
     dailyEarnings,
     basicEarned,
+    attendanceEarnings,
     allowancesEarned,
     deliveryAllowance,
     gratuities,

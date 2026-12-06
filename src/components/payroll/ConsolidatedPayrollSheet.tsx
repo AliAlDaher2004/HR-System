@@ -10,6 +10,9 @@ export interface ConsolidatedPayrollRow {
   employmentType: 'PERMANENT' | 'PROBATIONARY' | 'DAILY_WORKER';
   department?: string;
   basicEarned: number;
+  attendanceEarnings: number;
+  actualWorkDays: number | null;
+  payableDays: number | null;
   transportationAllowance: number;
   deliveryAllowance: number;
   gratuities: number;
@@ -112,13 +115,16 @@ export function ConsolidatedPayrollSheet({
     }
   }, [selectedType]);
 
-  const formatVal = (val: number) => (val > 0 ? val.toFixed(2) : '-');
+  const formatVal = (val: number) => (val > 0 ? val.toFixed(3) : '-');
 
   // Compute column totals for the displayed sheet
   const totals = useMemo(() => {
     return displayedRows.reduce(
       (acc, row) => ({
         basicEarned: acc.basicEarned + row.basicEarned,
+        attendanceEarnings: acc.attendanceEarnings + row.attendanceEarnings,
+        actualWorkDays: acc.actualWorkDays + (row.actualWorkDays ?? 0),
+        payableDays: acc.payableDays + (row.payableDays ?? 0),
         transportationAllowance: acc.transportationAllowance + row.transportationAllowance,
         deliveryAllowance: acc.deliveryAllowance + row.deliveryAllowance,
         gratuities: acc.gratuities + row.gratuities,
@@ -140,6 +146,9 @@ export function ConsolidatedPayrollSheet({
       }),
       {
         basicEarned: 0,
+        attendanceEarnings: 0,
+        actualWorkDays: 0,
+        payableDays: 0,
         transportationAllowance: 0,
         deliveryAllowance: 0,
         gratuities: 0,
@@ -454,6 +463,9 @@ export function ConsolidatedPayrollSheet({
               <col key="1" style={{ width: '4.5%' }} />, // الرقم الوظيفي
               <col key="2" style={{ width: '11.0%' }} />, // الاسم
               <col key="3" style={{ width: '5.5%' }} />, // الراتب الأساسي
+              <col key="actualWorkDays" style={{ width: '3.5%' }} />,
+              <col key="payableDays" style={{ width: '3.5%' }} />,
+              <col key="attendanceEarnings" style={{ width: '4.5%' }} />,
               <col key="4" style={{ width: '5.0%' }} />, // مكافأة مواصلات
               <col key="5" style={{ width: '4.5%' }} />, // بدل توصيل
               <col key="6" style={{ width: '4.5%' }} />, // اكراميات
@@ -478,7 +490,7 @@ export function ConsolidatedPayrollSheet({
             {/* Table Group Headers */}
             <tr className="bg-slate-800 text-white font-bold border-b border-slate-400">
               <th colSpan={2} className="py-1 px-1 border-r border-slate-600">بيانات الموظف</th>
-              <th colSpan={8} className="py-1 px-1 border-r border-slate-600 bg-[#1D4ED8]">الإضافات</th>
+              <th colSpan={11} className="py-1 px-1 border-r border-slate-600 bg-[#1D4ED8]">الإضافات</th>
               <th colSpan={10} className="py-1 px-1 border-r border-slate-600 bg-[#1D4ED8]">الخصومات</th>
               <th colSpan={1} className="py-1 px-1 bg-slate-900">الصافي النهائي</th>
             </tr>
@@ -487,6 +499,9 @@ export function ConsolidatedPayrollSheet({
               <th className="py-1 px-1 border-r border-slate-300">الرقم الوظيفي</th>
               <th className="py-1 px-1 border-r border-slate-300">الاسم</th>
               <th className="py-1 px-1 border-r border-slate-300">الراتب الأساسي</th>
+              <th className="py-1 px-1 border-r border-slate-300">حضور فعلي</th>
+              <th className="py-1 px-1 border-r border-slate-300">الأيام المستحقة</th>
+              <th className="py-1 px-1 border-r border-slate-300 bg-emerald-50">أجر الأيام المستحقة</th>
               {/* Earnings */}
               <th className="py-1 px-1 border-r border-slate-300">مكافأة مواصلات أيام عمل</th>
               <th className="py-1 px-1 border-r border-slate-300">بدل توصيل</th>
@@ -513,7 +528,7 @@ export function ConsolidatedPayrollSheet({
           <tbody className="divide-y divide-slate-300">
             {displayedRows.length === 0 ? (
               <tr>
-                <td colSpan={21} className="py-8 text-center text-slate-500 font-bold">
+                <td colSpan={24} className="py-8 text-center text-slate-500 font-bold">
                   لا يوجد كشوف رواتب في تصنيف ({sheetTitle}) لهذا الشهر.
                 </td>
               </tr>
@@ -525,6 +540,9 @@ export function ConsolidatedPayrollSheet({
                     {row.employeeName}
                   </td>
                   <td className="py-1 px-1 border-r border-slate-300 font-mono">{formatVal(row.basicEarned)}</td>
+                  <td className="py-1 px-1 border-r border-slate-300 font-mono">{row.actualWorkDays ?? '-'}</td>
+                  <td className="py-1 px-1 border-r border-slate-300 font-mono">{row.payableDays ?? '-'}</td>
+                  <td className="py-1 px-1 border-r border-slate-300 font-mono bg-emerald-50 font-bold">{row.attendanceEarnings.toFixed(3)}</td>
                   <td className="py-1 px-1 border-r border-slate-300 font-mono">{formatVal(row.transportationAllowance)}</td>
                   <td className="py-1 px-1 border-r border-slate-300 font-mono">{formatVal(row.deliveryAllowance)}</td>
                   <td className="py-1 px-1 border-r border-slate-300 font-mono">{formatVal(row.gratuities)}</td>
@@ -553,25 +571,28 @@ export function ConsolidatedPayrollSheet({
               <td colSpan={2} className="py-1.5 px-1 border-r border-slate-700 text-center">
                 إجمالي {sheetTitle} ({displayedRows.length} موظف)
               </td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.basicEarned.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.transportationAllowance.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.deliveryAllowance.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.gratuities.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.otherAdditions.toFixed(2)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.basicEarned.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.actualWorkDays}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.payableDays}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.attendanceEarnings.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.transportationAllowance.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.deliveryAllowance.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.gratuities.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.otherAdditions.toFixed(3)}</td>
               <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.otHours.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.otTotal.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono bg-blue-900 text-white">{totals.grossPay.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.socialSecurity.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.loans.toFixed(2)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.otTotal.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono bg-blue-900 text-white">{totals.grossPay.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.socialSecurity.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.loans.toFixed(3)}</td>
               <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.unpaidDays.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.unpaidDeduction.toFixed(2)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.unpaidDeduction.toFixed(3)}</td>
               <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.earlyDepartureHours.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.earlyDepartureDeduction.toFixed(2)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.earlyDepartureDeduction.toFixed(3)}</td>
               <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.lateHours.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.lateDeduction.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.otherDeductions.toFixed(2)}</td>
-              <td className="py-1.5 px-1 border-r border-slate-700 font-mono bg-amber-900 text-white">{totals.totalDeductions.toFixed(2)}</td>
-              <td className="py-1.5 px-1 font-mono text-emerald-400 bg-black">{totals.netPay.toFixed(2)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.lateDeduction.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono">{totals.otherDeductions.toFixed(3)}</td>
+              <td className="py-1.5 px-1 border-r border-slate-700 font-mono bg-amber-900 text-white">{totals.totalDeductions.toFixed(3)}</td>
+              <td className="py-1.5 px-1 font-mono text-emerald-400 bg-black">{totals.netPay.toFixed(3)}</td>
             </tr>
           </tfoot>
         </table>

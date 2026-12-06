@@ -95,6 +95,8 @@ export async function getPayrollRegisterReport(actor: UserSession, month: string
 
     return {
       ...r,
+      basicEarned: calc.basicEarned.toFixed(3),
+      attendanceEarnings: calc.attendanceEarnings.toFixed(3),
       employmentType: calc.employmentType,
       socialSecurityDeduction: calc.socialSecurityDeduction.toFixed(3),
       otTotal: calc.otTotal.toFixed(3),

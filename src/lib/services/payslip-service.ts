@@ -19,6 +19,12 @@ export interface PayslipData {
   insuranceNo: string;
   nationalId: string;
   basicEarned: string;
+  attendanceEarnings: string;
+  actualWorkDays: number;
+  payableDays: number;
+  paidLeaveDays: number;
+  paidFridays: number;
+  hasAttendanceBasis: boolean;
   allowancesEarned: string;
   deliveryAllowance: string;
   tipsGratuities: string;
@@ -55,6 +61,12 @@ function formatPayslip(record: any, employee: any, settings: any, approverName: 
     periodStart: record.periodStart, periodEnd: record.periodEnd, workedDays: calc.workedDays,
     socialSecurityRate: calc.socialSecurityDeduction > 0 ? '7.50%' : '0.00%', insuranceNo: employee?.phone || '0', nationalId: '0',
     basicEarned: (calc.employmentType === 'DAILY_WORKER' ? calc.dailyEarnings : calc.basicEarned).toFixed(3),
+    attendanceEarnings: (calc.employmentType === 'DAILY_WORKER' ? calc.dailyEarnings : calc.attendanceEarnings).toFixed(3),
+    actualWorkDays: record.earningsBasis?.actualWorkDays ?? calc.workedDays,
+    payableDays: record.earningsBasis?.payableDays ?? calc.workedDays,
+    paidLeaveDays: record.earningsBasis?.paidLeaveDays ?? 0,
+    paidFridays: record.earningsBasis?.paidFridays ?? 0,
+    hasAttendanceBasis: !!record.earningsBasis,
     allowancesEarned: calc.allowancesEarned.toFixed(3), deliveryAllowance: calc.deliveryAllowance.toFixed(3),
     tipsGratuities: calc.gratuities.toFixed(3), otHours: calc.otHours.toFixed(2), otRate: calc.otRate.toFixed(3),
     otTotal: calc.otTotal.toFixed(3), otherAdditions: calc.otherAdditions.toFixed(3),

@@ -53,7 +53,7 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
     const num = Number(val);
     if (isNaN(num)) return '-';
     if (num === 0) return '-';
-    return num.toFixed(2);
+    return num.toFixed(3);
   };
 
   return (
@@ -127,6 +127,20 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
                   <td className="py-1 px-3 text-slate-800">الراتب الأساسي</td>
                   <td className="py-1 px-3 font-mono text-left font-semibold">{formatVal(payslip.basicEarned)}</td>
                 </tr>
+                {payslip.hasAttendanceBasis && <>
+                  <tr>
+                    <td className="py-1 px-3 text-slate-800">حضور فعلي / أيام مستحقة</td>
+                    <td className="py-1 px-3 font-mono text-left">{payslip.actualWorkDays} / {payslip.payableDays}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1 px-3 text-slate-800">إجازات مدفوعة / جمعات مستحقة</td>
+                    <td className="py-1 px-3 font-mono text-left">{payslip.paidLeaveDays} / {payslip.paidFridays}</td>
+                  </tr>
+                  <tr className="bg-emerald-50">
+                    <td className="py-1 px-3 text-emerald-900 font-bold">أجر الأيام المستحقة</td>
+                    <td className="py-1 px-3 font-mono text-left font-bold">{Number(payslip.attendanceEarnings).toFixed(3)}</td>
+                  </tr>
+                </>}
                 <tr className="hover:bg-slate-50">
                   <td className="py-1 px-3 text-slate-800">مكافأة مواصلات أيام عمل</td>
                   <td className="py-1 px-3 font-mono text-left">{formatVal(payslip.allowancesEarned)}</td>
@@ -165,7 +179,7 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
           </div>
           <div className="bg-[#0A246A] text-white py-1.5 px-3 font-bold flex justify-between items-center text-xs border-t-2 border-slate-700">
             <span>اجمالي الإضافات (الراتب الإجمالي)</span>
-            <span className="font-mono text-sm font-black">{parseFloat(payslip.totalEarnings).toFixed(2)}</span>
+            <span className="font-mono text-sm font-black">{parseFloat(payslip.totalEarnings).toFixed(3)}</span>
           </div>
         </div>
 
@@ -218,7 +232,7 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
           </div>
           <div className="bg-[#0A246A] text-white py-1.5 px-3 font-bold flex justify-between items-center text-xs border-t-2 border-slate-700">
             <span>اجمالي الخصومات</span>
-            <span className="font-mono text-sm font-black">{parseFloat(payslip.totalDeductions).toFixed(2)}</span>
+            <span className="font-mono text-sm font-black">{parseFloat(payslip.totalDeductions).toFixed(3)}</span>
           </div>
         </div>
       </div>
@@ -228,7 +242,7 @@ export function SalaryReceiptView({ payslip }: { payslip: PayslipData }) {
         <span className="tracking-wide">اجمالي الراتب المستحق للصرف (الصافي النهائي)</span>
         <div className="flex items-baseline gap-1">
           <span className="font-mono text-base md:text-lg font-black text-amber-300">
-            {parseFloat(payslip.netPay).toFixed(2)}
+            {parseFloat(payslip.netPay).toFixed(3)}
           </span>
           <span className="text-xs text-amber-200 font-bold">د.أ</span>
         </div>

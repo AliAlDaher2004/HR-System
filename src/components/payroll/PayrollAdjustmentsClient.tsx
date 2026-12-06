@@ -255,7 +255,8 @@ export function PayrollAdjustmentsClient({
         notes: '',
       };
 
-      const basicEarned = Number(edit.basicEarned) || 0;
+      const basicEarned = r.earningsBasis?.monthlyBasic ?? (Number(edit.basicEarned) || 0);
+      const attendanceEarnings = r.earningsBasis ? r.attendanceEarnings : basicEarned;
       const allowancesEarned = Number(edit.allowancesEarned) || 0;
       const deliveryAllowance = Number(edit.deliveryAllowance) || 0;
       const bonus = Number(edit.bonus) || 0;
@@ -270,7 +271,7 @@ export function PayrollAdjustmentsClient({
       const otTotal = Math.round(otHours * otRate * 1000) / 1000;
 
       // Gross additions
-      const grossEarnings = Math.round((basicEarned + allowancesEarned + deliveryAllowance + bonus + otherAdditions + otTotal) * 1000) / 1000;
+      const grossEarnings = Math.round((attendanceEarnings + allowancesEarned + deliveryAllowance + bonus + otherAdditions + otTotal) * 1000) / 1000;
 
       // Deductions
       const socialSecurity = Number(edit.socialSecurity) || 0;
@@ -322,6 +323,7 @@ export function PayrollAdjustmentsClient({
       return {
         ...r,
         basicEarned,
+        attendanceEarnings,
         allowancesEarned,
         deliveryAllowance,
         bonus,
@@ -380,6 +382,9 @@ export function PayrollAdjustmentsClient({
       (acc, r) => ({
         count: acc.count + 1,
         basicEarned: acc.basicEarned + r.basicEarned,
+        attendanceEarnings: acc.attendanceEarnings + r.attendanceEarnings,
+        actualWorkDays: acc.actualWorkDays + (r.earningsBasis?.actualWorkDays ?? 0),
+        payableDays: acc.payableDays + (r.earningsBasis?.payableDays ?? 0),
         allowancesEarned: acc.allowancesEarned + r.allowancesEarned,
         deliveryAllowance: acc.deliveryAllowance + r.deliveryAllowance,
         bonus: acc.bonus + r.bonus,
@@ -402,6 +407,9 @@ export function PayrollAdjustmentsClient({
       {
         count: 0,
         basicEarned: 0,
+        attendanceEarnings: 0,
+        actualWorkDays: 0,
+        payableDays: 0,
         allowancesEarned: 0,
         deliveryAllowance: 0,
         bonus: 0,
@@ -529,7 +537,7 @@ export function PayrollAdjustmentsClient({
               إعداد ومراجعة متغيرات ومسيرات الرواتب
             </h1>
             <p className="text-[11px] text-slate-600">
-              جدول الـ 21 عموداً الرسمي المطابق لبيان الرواتب مع الحفظ والترحيل والاعتماد اللحظي
+              بيان الرواتب مع الأساسي الثابت وأجر الأيام المستحقة والحفظ والاعتماد
             </p>
           </div>
         </div>
@@ -705,7 +713,7 @@ export function PayrollAdjustmentsClient({
           <span className="font-mono font-bold text-slate-900">{filteredRows.length} موظف</span>
           <span className="text-slate-300">|</span>
           <span className="text-slate-500">إجمالي الصافي:</span>
-          <span className="font-mono font-black text-emerald-700">{displayedTotals.netPay.toFixed(2)} د.أ</span>
+          <span className="font-mono font-black text-emerald-700">{displayedTotals.netPay.toFixed(3)} د.أ</span>
         </div>
       </div>
 
@@ -804,7 +812,7 @@ export function PayrollAdjustmentsClient({
               <th colSpan={3} className="bg-slate-800 text-white font-bold p-1 border-l border-slate-600 text-center">
                 بيانات الموظف
               </th>
-              <th colSpan={8} className="bg-[#1D4ED8] text-white font-black p-1 border-l border-blue-400 text-center">
+              <th colSpan={11} className="bg-[#1D4ED8] text-white font-black p-1 border-l border-blue-400 text-center">
                 الإضافات
               </th>
               <th colSpan={10} className="bg-[#1D4ED8] text-white font-black p-1 border-l border-blue-400 text-center">
@@ -826,6 +834,9 @@ export function PayrollAdjustmentsClient({
 
               {/* Additions (8 columns) */}
               <th className="p-1 border-l border-slate-300 min-w-[70px] text-center bg-blue-50/80">الراتب الأساسي</th>
+              <th className="p-1 border-l border-slate-300 min-w-[60px] text-center bg-blue-50/80">حضور فعلي</th>
+              <th className="p-1 border-l border-slate-300 min-w-[70px] text-center bg-blue-50/80">الأيام المستحقة</th>
+              <th className="p-1 border-l border-slate-300 min-w-[85px] text-center bg-emerald-50">أجر الأيام المستحقة</th>
               <th className="p-1 border-l border-slate-300 min-w-[75px] text-center bg-blue-50/80">مكافأة مواصلات أيام عمل</th>
               <th className="p-1 border-l border-slate-300 min-w-[65px] text-center bg-blue-50/80">بدل توصيل</th>
               <th className="p-1 border-l border-slate-300 min-w-[65px] text-center bg-blue-50/80">اكراميات</th>
@@ -857,7 +868,7 @@ export function PayrollAdjustmentsClient({
           <tbody className="divide-y divide-slate-200">
             {filteredRows.length === 0 ? (
               <tr>
-                <td colSpan={23} className="p-8 text-center text-slate-500 font-bold">
+                <td colSpan={27} className="p-8 text-center text-slate-500 font-bold">
                   لا يوجد موظفون يطابقون خيارات البحث والتصفية المحددة.
                 </td>
               </tr>
@@ -928,7 +939,7 @@ export function PayrollAdjustmentsClient({
                         type="number"
                         step="1"
                         min="0"
-                        readOnly={!!r.earningsBasis || r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} title={r.earningsBasis ? `يُحسب من ${r.earningsBasis.actualWorkDays} يوم حضور + ${r.earningsBasis.paidLeaveDays} إجازة مدفوعة + ${r.earningsBasis.paidFridays} جمعة مستحقة` : undefined} value={edit.basicEarned === 0 ? '' : edit.basicEarned}
+                        readOnly={!!r.earningsBasis || r.payrollStatus === 'APPROVED' || r.payrollStatus === 'PAID'} title="الراتب الأساسي الثابت من العقد؛ احتساب الأيام يظهر في أجر الأيام المستحقة" value={edit.basicEarned === 0 ? '' : edit.basicEarned}
                         placeholder="0.00"
                         onChange={(e) =>
                           handleFieldChange(
@@ -944,6 +955,10 @@ export function PayrollAdjustmentsClient({
                         }`}
                       />
                     </td>
+
+                    <td className="p-1 border-l border-slate-200 text-center font-mono">{r.earningsBasis?.actualWorkDays ?? (r.employmentType === 'DAILY_WORKER' ? r.workedDays : '-')}</td>
+                    <td className="p-1 border-l border-slate-200 text-center font-mono" title={r.earningsBasis ? `إجازات مدفوعة: ${r.earningsBasis.paidLeaveDays}، جمعات مستحقة: ${r.earningsBasis.paidFridays}` : undefined}>{r.earningsBasis?.payableDays ?? (r.employmentType === 'DAILY_WORKER' ? r.workedDays : '-')}</td>
+                    <td className="p-1 border-l border-slate-200 text-center font-mono bg-emerald-50 font-bold">{r.attendanceEarnings.toFixed(3)}</td>
 
                     {/* 2. Transportation Allowance (Editable) */}
                     <td className="p-1 border-l border-slate-200 text-center font-mono bg-blue-50/20">
@@ -1065,12 +1080,12 @@ export function PayrollAdjustmentsClient({
 
                     {/* 7. Overtime Amount (Formula: otHours * otRate) */}
                     <td className="p-1 border-l border-slate-200 text-center font-mono font-bold text-emerald-700 bg-blue-50/30 text-[11px]">
-                      {r.otTotal > 0 ? r.otTotal.toFixed(2) : '-'}
+                      {r.otTotal > 0 ? r.otTotal.toFixed(3) : '-'}
                     </td>
 
                     {/* 8. Total Earnings (Sum of columns 1..7) */}
                     <td className="p-1 border-l border-slate-200 text-center font-mono font-black text-blue-950 bg-blue-100 text-[11px]">
-                      {r.grossEarnings.toFixed(2)}
+                      {r.grossEarnings.toFixed(3)}
                     </td>
 
                     {/* 9. Social Security (Editable / Auto) */}
@@ -1132,7 +1147,7 @@ export function PayrollAdjustmentsClient({
 
                     {/* 12. Absence Deduction (Formula: unpaidDays * basic / 30) */}
                     <td className="p-1 border-l border-slate-200 text-center font-mono font-bold text-rose-700 bg-rose-50/30 text-[11px]">
-                      {r.unpaidDeduction > 0 ? r.unpaidDeduction.toFixed(2) : '-'}
+                      {r.unpaidDeduction > 0 ? r.unpaidDeduction.toFixed(3) : '-'}
                     </td>
 
                     {/* 13. Early Departure Hours (Editable) */}
@@ -1156,7 +1171,7 @@ export function PayrollAdjustmentsClient({
 
                     {/* 14. Early Departure Deduction (Formula: earlyDepHours * basic / 240) */}
                     <td className="p-1 border-l border-slate-200 text-center font-mono font-bold text-rose-700 bg-rose-50/30 text-[11px]">
-                      {r.earlyDepartureDeduction > 0 ? r.earlyDepartureDeduction.toFixed(2) : '-'}
+                      {r.earlyDepartureDeduction > 0 ? r.earlyDepartureDeduction.toFixed(3) : '-'}
                     </td>
 
                     {/* 15. Late Hours (Editable) */}
@@ -1180,7 +1195,7 @@ export function PayrollAdjustmentsClient({
 
                     {/* 16. Late Deduction (Formula: lateHours * basic / 240) */}
                     <td className="p-1 border-l border-slate-200 text-center font-mono font-bold text-rose-700 bg-rose-50/30 text-[11px]">
-                      {r.lateDeduction > 0 ? r.lateDeduction.toFixed(2) : '-'}
+                      {r.lateDeduction > 0 ? r.lateDeduction.toFixed(3) : '-'}
                     </td>
 
                     {/* 17. Other Deductions (Editable) */}
@@ -1222,12 +1237,12 @@ export function PayrollAdjustmentsClient({
 
                     {/* 18. Total Deductions (Sum of columns 9..17) */}
                     <td className="p-1 border-l border-slate-200 text-center font-mono font-black text-rose-900 bg-rose-100 text-[11px]">
-                      {r.totalDeductions.toFixed(2)}
+                      {r.totalDeductions.toFixed(3)}
                     </td>
 
                     {/* 19. Net Pay (Formula: Gross Earnings - Total Deductions) */}
                     <td className="p-1 border-l border-slate-200 text-center font-mono font-black text-emerald-950 bg-emerald-100 text-xs">
-                      {r.netPay.toFixed(2)}
+                      {r.netPay.toFixed(3)}
                     </td>
 
                     {/* Status Badge */}
@@ -1286,14 +1301,17 @@ export function PayrollAdjustmentsClient({
               <td colSpan={3} className="p-1.5 text-center border-l border-slate-700 bg-slate-950 font-bold">
                 المجموع ({sheetName} - {displayedTotals.count} موظف)
               </td>
-              <td className="p-1.5 text-center font-mono border-l border-slate-700">{displayedTotals.basicEarned.toFixed(2)}</td>
-              <td className="p-1.5 text-center font-mono border-l border-slate-700">{displayedTotals.allowancesEarned.toFixed(2)}</td>
+              <td className="p-1.5 text-center font-mono border-l border-slate-700">{displayedTotals.basicEarned.toFixed(3)}</td>
+              <td className="p-1.5 text-center font-mono border-l border-slate-700">{displayedTotals.actualWorkDays}</td>
+              <td className="p-1.5 text-center font-mono border-l border-slate-700">{displayedTotals.payableDays}</td>
+              <td className="p-1.5 text-center font-mono border-l border-slate-700">{displayedTotals.attendanceEarnings.toFixed(3)}</td>
+              <td className="p-1.5 text-center font-mono border-l border-slate-700">{displayedTotals.allowancesEarned.toFixed(3)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700">{formatCell(displayedTotals.deliveryAllowance)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700">{formatCell(displayedTotals.bonus)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700">{formatCell(displayedTotals.otherAdditions)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700">{formatCell(displayedTotals.otHours)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700 text-emerald-400">{formatCell(displayedTotals.otTotal)}</td>
-              <td className="p-1.5 text-center font-mono border-l border-slate-700 bg-blue-900 text-white">{displayedTotals.grossEarnings.toFixed(2)}</td>
+              <td className="p-1.5 text-center font-mono border-l border-slate-700 bg-blue-900 text-white">{displayedTotals.grossEarnings.toFixed(3)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700">{formatCell(displayedTotals.socialSecurity)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700">{formatCell(displayedTotals.loans)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700">{formatCell(displayedTotals.unpaidDays)}</td>
@@ -1303,8 +1321,8 @@ export function PayrollAdjustmentsClient({
               <td className="p-1.5 text-center font-mono border-l border-slate-700">{formatCell(displayedTotals.lateHours)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700 text-rose-300">{formatCell(displayedTotals.lateDeduction)}</td>
               <td className="p-1.5 text-center font-mono border-l border-slate-700">{formatCell(displayedTotals.otherDeductions)}</td>
-              <td className="p-1.5 text-center font-mono border-l border-slate-700 bg-rose-950 text-white">{displayedTotals.totalDeductions.toFixed(2)}</td>
-              <td className="p-1.5 text-center font-mono border-l border-slate-700 bg-emerald-950 text-emerald-300 text-xs font-black">{displayedTotals.netPay.toFixed(2)}</td>
+              <td className="p-1.5 text-center font-mono border-l border-slate-700 bg-rose-950 text-white">{displayedTotals.totalDeductions.toFixed(3)}</td>
+              <td className="p-1.5 text-center font-mono border-l border-slate-700 bg-emerald-950 text-emerald-300 text-xs font-black">{displayedTotals.netPay.toFixed(3)}</td>
               <td colSpan={2} className="p-1.5 text-center text-[10px] text-slate-400 font-normal">
                 مطابق 100%
               </td>

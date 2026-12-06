@@ -47,7 +47,10 @@ export async function GET(req: NextRequest) {
         'القسم',
         'المسمى الوظيفي',
         'نوع التوظيف',
-        'الأساسي / الأجر',
+        'الراتب الأساسي / أجر المياومة',
+        'الحضور الفعلي',
+        'الأيام المستحقة',
+        'أجر الأيام المستحقة',
         'البدلات',
         'ساعات الإضافي',
         'معدل الإضافي',
@@ -79,6 +82,9 @@ export async function GET(req: NextRequest) {
         r.employmentType === 'DAILY_WORKER'
           ? `${Number(r.dailyRate || 0).toFixed(3)} × ${r.workedDays || 0}ي`
           : Number(r.basicEarned || 0).toFixed(3),
+        r.earningsBasis?.actualWorkDays ?? '',
+        r.earningsBasis?.payableDays ?? '',
+        Number(r.attendanceEarnings || 0).toFixed(3),
         Number(r.allowancesEarned || 0).toFixed(3),
         r.otHours,
         r.otRate,

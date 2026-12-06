@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import dotenv from 'dotenv';
 import { Pool, types, type PoolClient } from 'pg';
-import { attendanceBasic, attendanceEarningsBasis } from '../src/lib/utils/payroll-earnings';
+import { attendanceEarningsBasis } from '../src/lib/utils/payroll-earnings';
 import { computeNetPayroll } from '../src/lib/utils/payroll-calculation';
 import { socialSecurityApplies } from '../src/lib/utils/social-security';
 
@@ -52,7 +52,7 @@ function makePlan(data: Snapshot, month: string) {
       workDate: item.work_date, attendanceType: item.attendance_type, unpaidDays: item.unpaid_days, paidLeaveDays: item.paid_leave_days,
     }));
     const earningsBasis = attendanceEarningsBasis(Number(contract.monthly_basic), employee.start_date, employee.end_date, periodStart, periodEnd, attendance);
-    const basicEarned = attendanceBasic(earningsBasis).toFixed(3);
+    const basicEarned = earningsBasis.monthlyBasic.toFixed(3);
     const n = (key: string) => Number(row[key] ?? 0);
     const calculation = computeNetPayroll({ employmentType: employee.employment_type, earningsBasis, basicEarned: Number(basicEarned),
       workedDays: n('worked_days'), dailyRate: n('daily_rate'), allowancesEarned: n('allowances_earned'),

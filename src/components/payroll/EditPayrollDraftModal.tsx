@@ -64,7 +64,7 @@ export function EditPayrollDraftModal({
   const loans = Number(payroll.loanDeduction || 0);
   const lateDeduction = Number(payroll.lateDeduction || 0);
   const earlyDepartureDeduction = Number(payroll.earlyDepartureDeduction || 0);
-  const { otRate, otTotal, unpaidDeduction, socialSecurityDeduction, grossPay, totalDeductions, netPreview: netPay } = computeNetPayroll({
+  const { attendanceEarnings, otRate, otTotal, unpaidDeduction, socialSecurityDeduction, grossPay, totalDeductions, netPreview: netPay } = computeNetPayroll({
     employmentType: isDailyWorker ? 'DAILY_WORKER' : 'PERMANENT', earningsBasis: payroll.earningsBasis,
     basicEarned, workedDays: payroll.workedDays, dailyRate: Number(payroll.dailyRate || 0), allowancesEarned: transportationAllowance,
     deliveryAllowance, gratuities, otherAdditions, otHours, otRate: Number(payroll.otRate || 0), unpaidDays,
@@ -155,6 +155,7 @@ export function EditPayrollDraftModal({
               <div className="bg-slate-800 p-1.5 rounded border border-slate-700">
                 <span className="text-slate-400 block text-[10px]">الراتب الأساسي</span>
                 <span className="font-bold text-white">{basicEarned.toFixed(3)}</span>
+                {payroll.earningsBasis && <span className="text-xs text-slate-300">أجر الأيام المستحقة: {attendanceEarnings.toFixed(3)}</span>}
               </div>
               <div className="bg-slate-800 p-1.5 rounded border border-slate-700">
                 <span className="text-slate-400 block text-[10px]">بدل مواصلات (30 - غياب)</span>

@@ -182,6 +182,7 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     const calc = computeNetPayroll({
       employmentType: 'PERMANENT',
       basicEarned: parseFloat(draft.basicEarned),
+      earningsBasis: draft.earningsBasis,
       allowancesEarned: parseFloat(draft.allowancesEarned),
       deliveryAllowance: parseFloat(draft.deliveryAllowance || '0'),
       gratuities: parseFloat(draft.gratuities || '0'),
@@ -296,7 +297,7 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
       eq(schema.payroll.employeeId, testEmpId)
     );
     expect(draft).toBeDefined();
-    expect(parseFloat(draft.basicEarned)).toBe(26.667);
+    expect(parseFloat(draft.basicEarned)).toBe(400);
     expect(parseFloat(draft.allowancesEarned)).toBe(30);
     expect(parseFloat(draft.deliveryAllowance || '0')).toBe(3);
     expect(parseFloat(draft.gratuities || '0')).toBe(15);
@@ -310,7 +311,8 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     // Verify individual payslip (بيان الراتب) reflects all 21 items
     const payslip = await getPayslipData(adminUser, draft.id);
     expect(payslip).toBeDefined();
-    expect(parseFloat(payslip.basicEarned)).toBe(26.667);
+    expect(parseFloat(payslip.basicEarned)).toBe(400);
+    expect(parseFloat(payslip.attendanceEarnings)).toBe(26.667);
     expect(parseFloat(payslip.allowancesEarned)).toBe(30);
     expect(parseFloat(payslip.deliveryAllowance)).toBe(3);
     expect(parseFloat(payslip.tipsGratuities)).toBe(15);
@@ -560,7 +562,8 @@ describe('Daily Penalties, Delivery Allowances, and Monthly Payroll Adjustments'
     });
 
     // 4 payable days @ (300 / 30) = 40.000 JOD
-    expect(parseFloat(draft.basicEarned)).toBe(40);
+    expect(parseFloat(draft.basicEarned)).toBe(300);
+    expect(parseFloat(draft.attendanceEarnings)).toBe(40);
     // 4 actual workdays = 4.000 JOD transportation allowance
     expect(parseFloat(draft.allowancesEarned)).toBe(4);
     // Friday is NOT an absence deduction

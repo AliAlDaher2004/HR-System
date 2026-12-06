@@ -123,7 +123,7 @@ export default async function PayrollPage({
     totalDeductions += totalDeductionsVal;
     grandTotalNetPay += netVal;
 
-    totalBasicAndAllowances += basicEarnedVal + transportVal;
+    totalBasicAndAllowances += Number(p.attendanceEarnings ?? basicEarnedVal) + transportVal;
     totalOvertimeAndAdditions += otTotalVal + gratuitiesVal + deliveryVal + otherAdditionsVal;
     totalLateDeductions += lateDeductionVal;
     totalEarlyDepartureDeductions += earlyDepartureDeductionVal;
@@ -354,6 +354,9 @@ export default async function PayrollPage({
               <col key="4" style={{ width: '3.0%' }} />,  // النوع
               <col key="5" style={{ width: '4.0%' }} />,  // القسم
               <col key="6" style={{ width: '4.5%' }} />,  // الراتب الأساسي
+              <col key="actualWorkDays" style={{ width: '3.5%' }} />,
+              <col key="payableDays" style={{ width: '3.5%' }} />,
+              <col key="attendanceEarnings" style={{ width: '4.5%' }} />,
               <col key="7" style={{ width: '4.5%' }} />,  // مكافأة مواصلات
               <col key="8" style={{ width: '3.5%' }} />,  // بدل توصيل
               <col key="9" style={{ width: '3.5%' }} />,  // اكراميات
@@ -380,7 +383,7 @@ export default async function PayrollPage({
             {/* Group Headers matching بيان الرواتب structure */}
             <tr className="bg-slate-800 text-white font-bold border-b border-slate-400 text-[10px]">
               <th colSpan={5} className="py-1 px-1 border-r border-slate-600 bg-slate-800">بيانات الموظف</th>
-              <th colSpan={8} className="py-1 px-1 border-r border-slate-600 bg-[#1D4ED8]">الإضافات</th>
+              <th colSpan={11} className="py-1 px-1 border-r border-slate-600 bg-[#1D4ED8]">الإضافات</th>
               <th colSpan={10} className="py-1 px-1 border-r border-slate-600 bg-[#991B1B]">الخصومات</th>
               <th colSpan={1} className="py-1 px-1 border-r border-slate-600 bg-slate-900">الصافي النهائي</th>
               <th colSpan={2} className="py-1 px-1 bg-slate-800">التحكم والإجراء</th>
@@ -396,6 +399,9 @@ export default async function PayrollPage({
 
               {/* Additions (matching بيان الرواتب exactly) */}
               <th className="py-1 px-0.5 border-r border-[#D4D0C8] bg-blue-50/70">الراتب الأساسي</th>
+              <th className="py-1 px-0.5 border-r border-[#D4D0C8] bg-blue-50/70">حضور فعلي</th>
+              <th className="py-1 px-0.5 border-r border-[#D4D0C8] bg-blue-50/70">الأيام المستحقة</th>
+              <th className="py-1 px-0.5 border-r border-[#D4D0C8] bg-emerald-50">أجر الأيام المستحقة</th>
               <th className="py-1 px-0.5 border-r border-[#D4D0C8] bg-blue-50/70">مكافأة مواصلات أيام عمل</th>
               <th className="py-1 px-0.5 border-r border-[#D4D0C8] bg-amber-50/70 font-black text-amber-950">بدل توصيل</th>
               <th className="py-1 px-0.5 border-r border-[#D4D0C8] bg-emerald-50/70 font-black text-emerald-950">اكراميات</th>
@@ -427,7 +433,7 @@ export default async function PayrollPage({
           <tbody>
             {payrolls.length === 0 ? (
               <tr>
-                <td colSpan={26} className="py-6 text-center text-[#808080]">
+                <td colSpan={29} className="py-6 text-center text-[#808080]">
                   لا توجد مسيرات رواتب مسجلة مطابقة لشروط البحث
                 </td>
               </tr>
@@ -499,53 +505,56 @@ export default async function PayrollPage({
                     <td className="py-1 px-0.5 font-mono font-semibold text-center border-r border-[#D4D0C8]">
                       {isDailyWorker
                         ? `${Number(p.dailyRate || 0).toFixed(2)}×${p.workedDays || 0}ي`
-                        : basicEarnedVal.toFixed(2)}
+                        : basicEarnedVal.toFixed(3)}
                     </td>
-                    <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">{transportVal > 0 ? transportVal.toFixed(2) : '-'}</td>
+                    <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">{p.earningsBasis?.actualWorkDays ?? (isDailyWorker ? p.workedDays : '-')}</td>
+                    <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]" title={p.earningsBasis ? `إجازات مدفوعة: ${p.earningsBasis.paidLeaveDays}، جمعات مستحقة: ${p.earningsBasis.paidFridays}` : undefined}>{p.earningsBasis?.payableDays ?? (isDailyWorker ? p.workedDays : '-')}</td>
+                    <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8] bg-emerald-50 font-bold">{Number(p.attendanceEarnings ?? basicEarnedVal).toFixed(3)}</td>
+                    <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">{transportVal > 0 ? transportVal.toFixed(3) : '-'}</td>
                     <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8] font-bold text-amber-950 bg-amber-50/40">
-                      {deliveryVal > 0 ? deliveryVal.toFixed(2) : '-'}
+                      {deliveryVal > 0 ? deliveryVal.toFixed(3) : '-'}
                     </td>
                     <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8] font-bold text-emerald-950 bg-emerald-50/40">
-                      {gratuitiesVal > 0 ? gratuitiesVal.toFixed(2) : '-'}
+                      {gratuitiesVal > 0 ? gratuitiesVal.toFixed(3) : '-'}
                     </td>
                     <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">
-                      {otherAdditionsVal > 0 ? otherAdditionsVal.toFixed(2) : '-'}
+                      {otherAdditionsVal > 0 ? otherAdditionsVal.toFixed(3) : '-'}
                     </td>
                     <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">{otHoursVal > 0 ? otHoursVal.toFixed(2) : '-'}</td>
                     <td className="py-1 px-0.5 font-mono text-emerald-800 text-center border-r border-[#D4D0C8] font-bold">
-                      {otTotalVal > 0 ? `+${otTotalVal.toFixed(2)}` : '-'}
+                      {otTotalVal > 0 ? `+${otTotalVal.toFixed(3)}` : '-'}
                     </td>
                     <td className="py-1 px-0.5 font-mono font-bold bg-blue-50 text-blue-950 text-center border-r border-[#D4D0C8]">
-                      {grossPayVal.toFixed(2)}
+                      {grossPayVal.toFixed(3)}
                     </td>
 
                     {/* Deductions */}
-                    <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">{socialSecurityVal > 0 ? socialSecurityVal.toFixed(2) : '-'}</td>
+                    <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">{socialSecurityVal > 0 ? socialSecurityVal.toFixed(3) : '-'}</td>
                     <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8] font-bold text-rose-950">
-                      {loansVal > 0 ? loansVal.toFixed(2) : '-'}
+                      {loansVal > 0 ? loansVal.toFixed(3) : '-'}
                     </td>
                     <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">{unpaidDaysVal > 0 ? unpaidDaysVal : '-'}</td>
                     <td className="py-1 px-0.5 font-mono text-rose-800 text-center border-r border-[#D4D0C8]">
-                      {unpaidDeductionVal > 0 ? `-${unpaidDeductionVal.toFixed(2)}` : '-'}
+                      {unpaidDeductionVal > 0 ? `-${unpaidDeductionVal.toFixed(3)}` : '-'}
                     </td>
                     <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">{earlyDepartureHoursVal > 0 ? earlyDepartureHoursVal.toFixed(2) : '-'}</td>
                     <td className="py-1 px-0.5 font-mono text-rose-800 text-center border-r border-[#D4D0C8]">
-                      {earlyDepartureDeductionVal > 0 ? `-${earlyDepartureDeductionVal.toFixed(2)}` : '-'}
+                      {earlyDepartureDeductionVal > 0 ? `-${earlyDepartureDeductionVal.toFixed(3)}` : '-'}
                     </td>
                     <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">{lateHoursVal > 0 ? lateHoursVal.toFixed(2) : '-'}</td>
                     <td className="py-1 px-0.5 font-mono text-rose-800 text-center border-r border-[#D4D0C8]">
-                      {lateDeductionVal > 0 ? `-${lateDeductionVal.toFixed(2)}` : '-'}
+                      {lateDeductionVal > 0 ? `-${lateDeductionVal.toFixed(3)}` : '-'}
                     </td>
                     <td className="py-1 px-0.5 font-mono text-center border-r border-[#D4D0C8]">
-                      {otherDeductionsVal > 0 ? `-${otherDeductionsVal.toFixed(2)}` : '-'}
+                      {otherDeductionsVal > 0 ? `-${otherDeductionsVal.toFixed(3)}` : '-'}
                     </td>
                     <td className="py-1 px-0.5 font-mono font-bold bg-amber-50 text-rose-950 text-center border-r border-[#D4D0C8]">
-                      -{totalDeductionsVal.toFixed(2)}
+                      -{totalDeductionsVal.toFixed(3)}
                     </td>
 
                     {/* Net Pay */}
                     <td className="py-1 px-0.5 font-mono font-black text-emerald-900 text-[9.5px] bg-slate-100 text-center border-r border-[#D4D0C8]">
-                      {netVal.toFixed(2)}
+                      {netVal.toFixed(3)}
                     </td>
 
                     {/* Status */}
@@ -614,25 +623,28 @@ export default async function PayrollPage({
                 <td colSpan={5} className="py-1 px-0.5 text-[#0A246A] text-right font-black truncate">
                   الإجمالي ({payrolls.length}):
                 </td>
-                <td className="py-1 px-0.5 font-mono text-center">{totalBasicEarned.toFixed(2)}</td>
-                <td className="py-1 px-0.5 font-mono text-center">{totalTransport > 0 ? totalTransport.toFixed(2) : '-'}</td>
-                <td className="py-1 px-0.5 font-mono text-center font-bold text-amber-950">{totalDelivery > 0 ? totalDelivery.toFixed(2) : '-'}</td>
-                <td className="py-1 px-0.5 font-mono text-center font-bold text-emerald-950">{totalGratuities > 0 ? totalGratuities.toFixed(2) : '-'}</td>
-                <td className="py-1 px-0.5 font-mono text-center">{totalOtherAdditions > 0 ? totalOtherAdditions.toFixed(2) : '-'}</td>
+                <td className="py-1 px-0.5 font-mono text-center">{totalBasicEarned.toFixed(3)}</td>
+              <td className="py-1 px-0.5 font-mono text-center">{payrolls.reduce((n: number, p: any) => n + (p.earningsBasis?.actualWorkDays ?? 0), 0)}</td>
+              <td className="py-1 px-0.5 font-mono text-center">{payrolls.reduce((n: number, p: any) => n + (p.earningsBasis?.payableDays ?? 0), 0)}</td>
+              <td className="py-1 px-0.5 font-mono text-center">{payrolls.reduce((n: number, p: any) => n + Number(p.attendanceEarnings ?? p.basicEarned ?? 0), 0).toFixed(3)}</td>
+                <td className="py-1 px-0.5 font-mono text-center">{totalTransport > 0 ? totalTransport.toFixed(3) : '-'}</td>
+                <td className="py-1 px-0.5 font-mono text-center font-bold text-amber-950">{totalDelivery > 0 ? totalDelivery.toFixed(3) : '-'}</td>
+                <td className="py-1 px-0.5 font-mono text-center font-bold text-emerald-950">{totalGratuities > 0 ? totalGratuities.toFixed(3) : '-'}</td>
+                <td className="py-1 px-0.5 font-mono text-center">{totalOtherAdditions > 0 ? totalOtherAdditions.toFixed(3) : '-'}</td>
                 <td className="py-1 px-0.5 font-mono text-center">{totalOtHours > 0 ? totalOtHours.toFixed(2) : '-'}</td>
-                <td className="py-1 px-0.5 font-mono text-emerald-800 text-center font-bold">+{totalOtTotal.toFixed(2)}</td>
-                <td className="py-1 px-0.5 font-mono font-bold bg-blue-100 text-blue-950 text-center">{totalGrossPay.toFixed(2)}</td>
-                <td className="py-1 px-0.5 font-mono text-center">{totalSocialSecurity > 0 ? totalSocialSecurity.toFixed(2) : '-'}</td>
-                <td className="py-1 px-0.5 font-mono text-center font-bold text-rose-950">{totalLoans > 0 ? totalLoans.toFixed(2) : '-'}</td>
+                <td className="py-1 px-0.5 font-mono text-emerald-800 text-center font-bold">+{totalOtTotal.toFixed(3)}</td>
+                <td className="py-1 px-0.5 font-mono font-bold bg-blue-100 text-blue-950 text-center">{totalGrossPay.toFixed(3)}</td>
+                <td className="py-1 px-0.5 font-mono text-center">{totalSocialSecurity > 0 ? totalSocialSecurity.toFixed(3) : '-'}</td>
+                <td className="py-1 px-0.5 font-mono text-center font-bold text-rose-950">{totalLoans > 0 ? totalLoans.toFixed(3) : '-'}</td>
                 <td className="py-1 px-0.5 font-mono text-center">{totalUnpaidDays > 0 ? totalUnpaidDays : '-'}</td>
-                <td className="py-1 px-0.5 font-mono text-rose-800 text-center">{totalUnpaidDeduction > 0 ? `-${totalUnpaidDeduction.toFixed(2)}` : '-'}</td>
+                <td className="py-1 px-0.5 font-mono text-rose-800 text-center">{totalUnpaidDeduction > 0 ? `-${totalUnpaidDeduction.toFixed(3)}` : '-'}</td>
                 <td className="py-1 px-0.5 font-mono text-center">{totalEarlyDepartureHours > 0 ? totalEarlyDepartureHours.toFixed(2) : '-'}</td>
-                <td className="py-1 px-0.5 font-mono text-rose-800 text-center">{totalEarlyDepartureDeduction > 0 ? `-${totalEarlyDepartureDeduction.toFixed(2)}` : '-'}</td>
+                <td className="py-1 px-0.5 font-mono text-rose-800 text-center">{totalEarlyDepartureDeduction > 0 ? `-${totalEarlyDepartureDeduction.toFixed(3)}` : '-'}</td>
                 <td className="py-1 px-0.5 font-mono text-center">{totalLateHours > 0 ? totalLateHours.toFixed(2) : '-'}</td>
-                <td className="py-1 px-0.5 font-mono text-rose-800 text-center">{totalLateDeduction > 0 ? `-${totalLateDeduction.toFixed(2)}` : '-'}</td>
-                <td className="py-1 px-0.5 font-mono text-center">{totalOtherDeductions > 0 ? `-${totalOtherDeductions.toFixed(2)}` : '-'}</td>
-                <td className="py-1 px-0.5 font-mono font-bold bg-amber-100 text-rose-950 text-center">-{totalDeductions.toFixed(2)}</td>
-                <td className="py-1 px-0.5 font-mono font-black text-emerald-950 text-[10px] bg-slate-200 text-center">{grandTotalNetPay.toFixed(2)}</td>
+                <td className="py-1 px-0.5 font-mono text-rose-800 text-center">{totalLateDeduction > 0 ? `-${totalLateDeduction.toFixed(3)}` : '-'}</td>
+                <td className="py-1 px-0.5 font-mono text-center">{totalOtherDeductions > 0 ? `-${totalOtherDeductions.toFixed(3)}` : '-'}</td>
+                <td className="py-1 px-0.5 font-mono font-bold bg-amber-100 text-rose-950 text-center">-{totalDeductions.toFixed(3)}</td>
+                <td className="py-1 px-0.5 font-mono font-black text-emerald-950 text-[10px] bg-slate-200 text-center">{grandTotalNetPay.toFixed(3)}</td>
                 <td className="py-1 px-0.5"></td>
                 <td className="sticky left-0 bg-[#ECE9D8] z-10 py-1 px-0.5 border-r border-[#0A246A] shadow-[-2px_0_5px_rgba(0,0,0,0.15)] min-w-[135px] w-[135px]"></td>
               </tr>

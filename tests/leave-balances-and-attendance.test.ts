@@ -71,7 +71,8 @@ describe('Leave balances and paid absence integration', () => {
     const updated = await getPayrollById(admin, draft.id);
     expect(Number(updated.unpaidDays)).toBe(0);
     expect(Number(updated.allowancesEarned)).toBe(30);
-    expect(Number(updated.basicEarned)).toBe(10); // One paid sick day, no actual attendance
+    expect(Number(updated.basicEarned)).toBe(300); // Contract basic stays fixed
+    expect(Number(updated.attendanceEarnings)).toBe(10); // One paid sick day, no actual attendance
     expect(Number(updated.netPreview)).toBe(40);
   });
 
